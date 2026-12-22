@@ -31,6 +31,10 @@
     "zh": "/audio/voices/zh/assassin_phase.mp3",
     "en": "/audio/voices/en/assassin_phase.mp3"
   },
+  "lady_phase": {
+    "zh": "/audio/voices/zh/lady_phase.mp3",
+    "en": "/audio/voices/en/lady_phase.mp3"
+  },
   "good_wins": {
     "zh": "/audio/voices/zh/good_wins.mp3",
     "en": "/audio/voices/en/good_wins.mp3"
@@ -39,25 +43,13 @@
     "zh": "/audio/voices/zh/evil_wins.mp3",
     "en": "/audio/voices/en/evil_wins.mp3"
   },
-  "night_fall": {
-    "zh": "/audio/voices/zh/night_fall.mp3",
-    "en": "/audio/voices/en/night_fall.mp3"
+  "wolf_night": {
+    "zh": "/audio/voices/zh/wolf_night.mp3",
+    "en": "/audio/voices/en/wolf_night.mp3"
   },
-  "guard_wake": {
-    "zh": "/audio/voices/zh/guard_wake.mp3",
-    "en": "/audio/voices/en/guard_wake.mp3"
-  },
-  "wolf_wake": {
-    "zh": "/audio/voices/zh/wolf_wake.mp3",
-    "en": "/audio/voices/en/wolf_wake.mp3"
-  },
-  "witch_wake": {
-    "zh": "/audio/voices/zh/witch_wake.mp3",
-    "en": "/audio/voices/en/witch_wake.mp3"
-  },
-  "seer_wake": {
-    "zh": "/audio/voices/zh/seer_wake.mp3",
-    "en": "/audio/voices/en/seer_wake.mp3"
+  "wolf_night_witch": {
+    "zh": "/audio/voices/zh/wolf_night_witch.mp3",
+    "en": "/audio/voices/en/wolf_night_witch.mp3"
   },
   "dawn_peace": {
     "zh": "/audio/voices/zh/dawn_peace.mp3",
@@ -111,9 +103,29 @@
     "zh": "/audio/voices/zh/showdown.mp3",
     "en": "/audio/voices/en/showdown.mp3"
   },
-  "auction_start": {
-    "zh": "/audio/voices/zh/auction_start.mp3",
-    "en": "/audio/voices/en/auction_start.mp3"
+  "texas_runout": {
+    "zh": "/audio/voices/zh/texas_runout.mp3",
+    "en": "/audio/voices/en/texas_runout.mp3"
+  },
+  "texas_blinds_up": {
+    "zh": "/audio/voices/zh/texas_blinds_up.mp3",
+    "en": "/audio/voices/en/texas_blinds_up.mp3"
+  },
+  "texas_last_hand": {
+    "zh": "/audio/voices/zh/texas_last_hand.mp3",
+    "en": "/audio/voices/en/texas_last_hand.mp3"
+  },
+  "texas_end": {
+    "zh": "/audio/voices/zh/texas_end.mp3",
+    "en": "/audio/voices/en/texas_end.mp3"
+  },
+  "tycoon_open": {
+    "zh": "/audio/voices/zh/tycoon_open.mp3",
+    "en": "/audio/voices/en/tycoon_open.mp3"
+  },
+  "auction_open": {
+    "zh": "/audio/voices/zh/auction_open.mp3",
+    "en": "/audio/voices/en/auction_open.mp3"
   },
   "bankrupt": {
     "zh": "/audio/voices/zh/bankrupt.mp3",
@@ -135,9 +147,33 @@
     "zh": "/audio/voices/zh/exhibition_reveal.mp3",
     "en": "/audio/voices/en/exhibition_reveal.mp3"
   },
+  "sketch_start": {
+    "zh": "/audio/voices/zh/sketch_start.mp3",
+    "en": "/audio/voices/en/sketch_start.mp3"
+  },
+  "sketch_vote": {
+    "zh": "/audio/voices/zh/sketch_vote.mp3",
+    "en": "/audio/voices/en/sketch_vote.mp3"
+  },
   "undercover_vote": {
     "zh": "/audio/voices/zh/undercover_vote.mp3",
     "en": "/audio/voices/en/undercover_vote.mp3"
+  },
+  "undercover_discuss": {
+    "zh": "/audio/voices/zh/undercover_discuss.mp3",
+    "en": "/audio/voices/en/undercover_discuss.mp3"
+  },
+  "undercover_pk": {
+    "zh": "/audio/voices/zh/undercover_pk.mp3",
+    "en": "/audio/voices/en/undercover_pk.mp3"
+  },
+  "undercover_guess": {
+    "zh": "/audio/voices/zh/undercover_guess.mp3",
+    "en": "/audio/voices/en/undercover_guess.mp3"
+  },
+  "blank_wins": {
+    "zh": "/audio/voices/zh/blank_wins.mp3",
+    "en": "/audio/voices/en/blank_wins.mp3"
   },
   "civilians_win": {
     "zh": "/audio/voices/zh/civilians_win.mp3",
@@ -146,5 +182,69 @@
   "undercover_wins": {
     "zh": "/audio/voices/zh/undercover_wins.mp3",
     "en": "/audio/voices/en/undercover_wins.mp3"
+  },
+  "dice_start": {
+    "zh": "/audio/voices/zh/dice_start.mp3",
+    "en": "/audio/voices/en/dice_start.mp3"
+  },
+  "dice_call": {
+    "zh": "/audio/voices/zh/dice_call.mp3",
+    "en": "/audio/voices/en/dice_call.mp3"
+  },
+  "dice_winner": {
+    "zh": "/audio/voices/zh/dice_winner.mp3",
+    "en": "/audio/voices/en/dice_winner.mp3"
+  },
+  "codewords_teams": {
+    "zh": "/audio/voices/zh/codewords_teams.mp3",
+    "en": "/audio/voices/en/codewords_teams.mp3"
+  },
+  "codewords_assassin": {
+    "zh": "/audio/voices/zh/codewords_assassin.mp3",
+    "en": "/audio/voices/en/codewords_assassin.mp3"
+  },
+  "codewords_ruby_wins": {
+    "zh": "/audio/voices/zh/codewords_ruby_wins.mp3",
+    "en": "/audio/voices/en/codewords_ruby_wins.mp3"
+  },
+  "codewords_sapphire_wins": {
+    "zh": "/audio/voices/zh/codewords_sapphire_wins.mp3",
+    "en": "/audio/voices/en/codewords_sapphire_wins.mp3"
+  },
+  "guandan_start": {
+    "zh": "/audio/voices/zh/guandan_start.mp3",
+    "en": "/audio/voices/en/guandan_start.mp3"
+  },
+  "guandan_double": {
+    "zh": "/audio/voices/zh/guandan_double.mp3",
+    "en": "/audio/voices/en/guandan_double.mp3"
+  },
+  "guandan_ace": {
+    "zh": "/audio/voices/zh/guandan_ace.mp3",
+    "en": "/audio/voices/en/guandan_ace.mp3"
+  },
+  "guandan_red_wins": {
+    "zh": "/audio/voices/zh/guandan_red_wins.mp3",
+    "en": "/audio/voices/en/guandan_red_wins.mp3"
+  },
+  "guandan_blue_wins": {
+    "zh": "/audio/voices/zh/guandan_blue_wins.mp3",
+    "en": "/audio/voices/en/guandan_blue_wins.mp3"
+  },
+  "oneword_start": {
+    "zh": "/audio/voices/zh/oneword_start.mp3",
+    "en": "/audio/voices/en/oneword_start.mp3"
+  },
+  "oneword_clues": {
+    "zh": "/audio/voices/zh/oneword_clues.mp3",
+    "en": "/audio/voices/en/oneword_clues.mp3"
+  },
+  "oneword_correct": {
+    "zh": "/audio/voices/zh/oneword_correct.mp3",
+    "en": "/audio/voices/en/oneword_correct.mp3"
+  },
+  "oneword_wrong": {
+    "zh": "/audio/voices/zh/oneword_wrong.mp3",
+    "en": "/audio/voices/en/oneword_wrong.mp3"
   }
 }

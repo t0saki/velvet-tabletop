@@ -9,19 +9,34 @@ function isContainerBridge(name: string): boolean {
 function scoreLanInterface(name: string, ip: string): number {
   let score = 0;
   if (name.startsWith('en0')) score += 50;
-  else if (name.startsWith('en1')) score += 40;
-  else if (name.startsWith('wlan') || name.startsWith('eth')) score += 35;
+  else if (/^(en|wl|eth|wi-?fi|wlan|以太网)/i.test(name)) score += 38;
 
   if (ip.startsWith('192.168.')) score += 40;
   else if (ip.startsWith('10.')) score += 30;
   else if (ip.startsWith('172.')) score += 20;
 
   // Penalize common VPN/virtual bridge interfaces
-  if (/utun|tun|tap|bridge|docker|veth|vmnet/i.test(name)) score -= 80;
+  if (/utun|tun|tap|bridge|docker|veth|vmnet|vethernet|virtualbox|zt|tailscale|wg/i.test(name)) score -= 80;
   return score;
 }
 
+/** Set PUBLIC_URL when the server cannot see the address phones use, for example in Docker. */
+function publicUrlOverride(port: number): LanNetworkInfo | null {
+  const raw = process.env.PUBLIC_URL?.trim();
+  if (!raw) return null;
+  try {
+    const { origin, hostname } = new URL(raw);
+    return { port, addresses: [{ name: 'PUBLIC_URL', ip: hostname, url: origin }], primaryUrl: origin };
+  } catch {
+    console.warn(`Ignoring PUBLIC_URL, not a URL: ${raw}`);
+    return null;
+  }
+}
+
 export function getLanNetworkInfo(port: number): LanNetworkInfo {
+  const override = publicUrlOverride(port);
+  if (override) return override;
+
   const interfaces = os.networkInterfaces();
   const rawCandidates: Array<{ name: string; ip: string; score: number }> = [];
 

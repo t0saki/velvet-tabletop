@@ -1,38 +1,9 @@
-import type { CardSuit, PlayingCard } from './gameTypes.js';
+import type { PlayingCard } from './gameTypes.js';
 
 export interface EvaluatedHand {
   category: number; // 0=High Card .. 8=Straight Flush
   tiebreakers: number[];
   bestFive: PlayingCard[];
-  labelZh: string;
-  labelEn: string;
-}
-
-const CATEGORY_LABELS: Array<{ zh: string; en: string }> = [
-  { zh: '高牌', en: 'High Card' },
-  { zh: '一对', en: 'One Pair' },
-  { zh: '两对', en: 'Two Pair' },
-  { zh: '三条', en: 'Three of a Kind' },
-  { zh: '顺子', en: 'Straight' },
-  { zh: '同花', en: 'Flush' },
-  { zh: '葫芦', en: 'Full House' },
-  { zh: '四条', en: 'Four of a Kind' },
-  { zh: '同花顺', en: 'Straight Flush' },
-];
-
-export function createShuffledDeck(rng: () => number = Math.random): PlayingCard[] {
-  const suits: CardSuit[] = ['spades', 'hearts', 'diamonds', 'clubs'];
-  const deck: PlayingCard[] = [];
-  for (const suit of suits) {
-    for (let rank = 2; rank <= 14; rank++) {
-      deck.push({ rank, suit });
-    }
-  }
-  for (let i = deck.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    [deck[i], deck[j]] = [deck[j], deck[i]];
-  }
-  return deck;
 }
 
 function getStraightHigh(sortedDescRanks: number[]): number | null {
@@ -101,15 +72,7 @@ function evaluateFiveCards(cards: PlayingCard[]): EvaluatedHand {
     tiebreakers = ranks;
   }
 
-  // Special label for Royal Flush
-  const isRoyal = category === 8 && straightHigh === 14;
-  return {
-    category,
-    tiebreakers,
-    bestFive: sorted,
-    labelZh: isRoyal ? '皇家同花顺' : CATEGORY_LABELS[category].zh,
-    labelEn: isRoyal ? 'Royal Flush' : CATEGORY_LABELS[category].en,
-  };
+  return { category, tiebreakers, bestFive: sorted };
 }
 
 export function compareEvaluatedHands(a: EvaluatedHand, b: EvaluatedHand): number {
@@ -125,27 +88,15 @@ export function compareEvaluatedHands(a: EvaluatedHand, b: EvaluatedHand): numbe
 
 export function evaluateTexasHand(cards: PlayingCard[]): EvaluatedHand {
   if (cards.length < 5) {
-    // Partial hand (preflop / partial helper): classify high card or pair for UI helper
+    // Before the flop: a pair or a high card.
     const sorted = [...cards].sort((a, b) => b.rank - a.rank);
     const counts = new Map<number, number>();
     for (const c of sorted) counts.set(c.rank, (counts.get(c.rank) ?? 0) + 1);
     const groups = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || b[0] - a[0]);
     if (groups[0]?.[1] === 2) {
-      return {
-        category: 1,
-        tiebreakers: [groups[0][0]],
-        bestFive: sorted,
-        labelZh: '口袋对子',
-        labelEn: 'Pocket Pair',
-      };
+      return { category: 1, tiebreakers: [groups[0][0]], bestFive: sorted };
     }
-    return {
-      category: 0,
-      tiebreakers: sorted.map((c) => c.rank),
-      bestFive: sorted,
-      labelZh: '起手高牌',
-      labelEn: 'High Card',
-    };
+    return { category: 0, tiebreakers: sorted.map((c) => c.rank), bestFive: sorted };
   }
 
   if (cards.length === 5) {

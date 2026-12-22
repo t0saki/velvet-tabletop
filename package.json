@@ -3,20 +3,21 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "天鹅绒桌游盒 · Velvet Tabletop — 6-10 Player Commercial LAN Party Game Suite",
+  "description": "天鹅绒桌游盒 · Velvet Tabletop: party games for one living room, phones as hands and a TV as the table",
   "repository": {
     "type": "git",
     "url": "https://github.com/t0saki/velvet-tabletop.git"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=20.19.0"
   },
+  "packageManager": "pnpm@10.26.2",
   "scripts": {
     "dev": "tsx watch src/server/index.ts",
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "NODE_ENV=production node dist/server/server/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --test-timeout=30000",
     "gen:videos": "tsx scripts/generate-videos.ts",
     "gen:audio": "tsx scripts/generate-audio.ts",
     "gen:flagship-art": "tsx scripts/generate-flagship-art.ts",
@@ -24,10 +25,10 @@
   },
   "dependencies": {
     "canvas-confetti": "^1.9.3",
-    "clsx": "^2.1.1",
+    "compression": "^1.8.2",
     "express": "^4.21.2",
-    "framer-motion": "^12.4.7",
     "lucide-react": "^0.475.0",
+    "nosleep.js": "^0.12.0",
     "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
@@ -37,6 +38,7 @@
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.9",
     "@types/canvas-confetti": "^1.6.4",
+    "@types/compression": "^1.8.1",
     "@types/express": "^5.0.0",
     "@types/node": "^22.13.5",
     "@types/qrcode": "^1.5.5",

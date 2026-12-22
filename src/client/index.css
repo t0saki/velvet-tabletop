@@ -1,40 +1,120 @@
 @import "tailwindcss";
 
-@layer base {
-  :root {
-    --velvet-bg: #0b0d13;
-    --velvet-surface: #141824;
-    --velvet-gold: #d4af37;
-    --velvet-gold-light: #f3e09f;
-    --velvet-emerald: #0d3b2e;
-  }
+@font-face {
+  font-family: 'Velvet Display';
+  src: url('./fonts/velvet-display.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
 
+@theme {
+  --color-gold: #d4af37;
+  --color-gold-soft: #f3e09f;
+  --color-gold-bright: #e7c85b;
+  --color-ink: #0b0d13;
+  /* The ground the cover pictures are printed on. */
+  --color-cover-ink: #12171c;
+  --color-panel: #121724;
+  --color-panel-raised: #1a2236;
+  --color-ivory: #f5f2eb;
+  --color-paper: #fbf8f1;
+
+  /* rem, not px: the TV scales the root font size and everything follows. */
+  --text-2xs: 0.6875rem;
+  --text-3xs: 0.625rem;
+
+  --font-display: 'Velvet Display', 'Songti SC', 'Noto Serif CJK SC', Georgia, serif;
+}
+
+@layer base {
   html,
   body {
-    background-color: #0b0d13;
-    color: #f5f2eb;
+    background-color: var(--color-ink);
+    color: var(--color-ivory);
     font-family:
       -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC',
       'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', Roboto, sans-serif;
     overscroll-behavior-y: contain;
     -webkit-tap-highlight-color: transparent;
   }
+
+  /* A TV is read from the sofa: scale the whole interface to the screen. */
+  html[data-tv] {
+    font-size: clamp(16px, min(1.25vw, 2.22vh), 48px);
+  }
+
+  button,
+  [role='button'] {
+    touch-action: manipulation;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-gold-bright);
+    outline-offset: 2px;
+  }
 }
 
-.velvet-felt {
+/* A panel with the house look: dark glass, a gold hairline, light falling from above. */
+@utility velvet-panel {
+  border: 1px solid rgb(212 175 55 / 0.28);
+  border-radius: 1.5rem;
   background:
-    radial-gradient(ellipse at 50% 35%, rgba(20, 74, 58, 0.45) 0%, rgba(11, 13, 19, 0.92) 72%),
-    #0b0d13;
-}
-
-.gold-border {
-  border: 1px solid rgba(212, 175, 55, 0.35);
-}
-
-.gold-glow {
+    radial-gradient(120% 80% at 50% 0%, rgb(212 175 55 / 0.07), transparent 60%),
+    rgb(18 23 36 / 0.9);
   box-shadow:
-    0 0 28px rgba(212, 175, 55, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    0 18px 40px -18px rgb(0 0 0 / 0.8),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+
+@utility btn-gold {
+  border-radius: 1rem;
+  background: linear-gradient(100deg, #c99b2b, #f3e09f 55%, #d4af37);
+  color: var(--color-ink);
+  font-weight: 800;
+  box-shadow: 0 10px 24px -10px rgb(212 175 55 / 0.55);
+  transition: transform 120ms, filter 120ms;
+  &:active {
+    transform: scale(0.98);
+  }
+  &:disabled {
+    filter: grayscale(0.7) brightness(0.6);
+    cursor: not-allowed;
+  }
+}
+
+@utility btn-ghost {
+  border-radius: 1rem;
+  border: 1px solid rgb(255 255 255 / 0.15);
+  background: rgb(255 255 255 / 0.05);
+  color: var(--color-ivory);
+  font-weight: 700;
+  transition: background-color 120ms, transform 120ms;
+  &:hover {
+    background: rgb(255 255 255 / 0.1);
+  }
+  &:active {
+    transform: scale(0.98);
+  }
+  &:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+}
+
+@utility title-display {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+/* The Chinese serif sets curly quotes a full character wide; English needs the narrow ones. */
+:lang(en) .title-display {
+  font-feature-settings: 'pwid';
+}
+
+/* Clear of the notch and the home indicator. */
+@utility safe-bottom {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
 }
 
 .perspective-1000 {
@@ -54,7 +134,6 @@
   transform: rotateY(180deg);
 }
 
-/* Commercial GPU micro-animations */
 @keyframes cardDeal {
   0% {
     opacity: 0;
@@ -89,16 +168,6 @@
   }
 }
 
-@keyframes pulseGold {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgba(212, 175, 55, 0.35);
-  }
-  50% {
-    box-shadow: 0 0 22px 4px rgba(212, 175, 55, 0.28);
-  }
-}
-
 .animate-card-deal {
   animation: cardDeal 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -109,10 +178,6 @@
 
 .animate-dice-tumble {
   animation: diceTumble 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.animate-pulse-gold {
-  animation: pulseGold 2.2s ease-in-out infinite;
 }
 
 /* Custom sleek scrollbars */
@@ -126,4 +191,44 @@
 ::-webkit-scrollbar-thumb {
   background: rgba(212, 175, 55, 0.28);
   border-radius: 9999px;
+}
+
+@keyframes floatUp {
+  0% {
+    opacity: 0;
+    transform: translateY(24px) scale(0.6);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(0) scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-180px) scale(1);
+  }
+}
+
+.animate-float-up {
+  animation: floatUp 3.6s ease-out both;
+}
+
+@keyframes sheetIn {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+
+.animate-sheet-in {
+  animation: sheetIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

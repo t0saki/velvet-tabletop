@@ -1,263 +1,394 @@
-import type { PlayerSeat } from '../../shared/types.js';
-import type {
-  LocalizedText,
-  SketchBook,
-  SketchEntry,
-  SketchOptions,
-  SketchPrivateState,
-  SketchPublicState,
-} from '../../shared/gameTypes.js';
+import {
+  AWARD_POINTS,
+  DRAWING_MAX_BYTES,
+  SENTENCE_MAX_LENGTH,
+  canVoteForDrawing,
+  drawsOwnSentence,
+  isVoter,
+  kindOfStep,
+  type SketchBallot,
+  type SketchBook,
+  type SketchEntry,
+  type SketchOptions,
+  type SketchPhase,
+  type SketchPrivateState,
+  type SketchPublicState,
+  type SketchResults,
+} from '../../shared/types/sketch.js';
+import type { LocalizedText } from '../../shared/types/common.js';
+import type { Language, PlayerSeat } from '../../shared/types.js';
+import { doodle, guessFrom } from '../data/sketchDoodles.js';
 import { SKETCH_PROMPTS } from '../data/sketchPrompts.js';
-import type { GameDefinition } from './engine.js';
+import { pickOne, shuffle } from '../lib/random.js';
+import { imageStore } from '../services/imageStore.js';
+import type { GameDefinition, GameStep, GameStepResult } from './engine.js';
 
-function shuffle<T>(arr: T[]): T[] {
-  const copy = [...arr];
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-}
-
-function hashString(input: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
-const BOT_DOODLE_SCENES: readonly (() => string)[] = [
-  // 0: UFO beam
-  () =>
-    `<rect x="40" y="40" width="720" height="450" rx="22" fill="#0F172A"/>` +
-    `<circle cx="130" cy="110" r="4" fill="#FDE68A"/><circle cx="660" cy="95" r="5" fill="#FDE68A"/><circle cx="590" cy="160" r="3" fill="#FFF"/>` +
-    `<polygon points="330,195 470,195 570,455 230,455" fill="#34D399" opacity="0.34"/>` +
-    `<ellipse cx="400" cy="170" rx="130" ry="38" fill="#94A3B8" stroke="#1E293B" stroke-width="8"/>` +
-    `<path d="M325 155 Q400 75 475 155 Z" fill="#67E8F9" stroke="#1E293B" stroke-width="7"/>` +
-    `<circle cx="320" cy="175" r="10" fill="#FACC15"/><circle cx="400" cy="182" r="10" fill="#F472B6"/><circle cx="480" cy="175" r="10" fill="#FACC15"/>` +
-    `<ellipse cx="400" cy="365" rx="46" ry="30" fill="#FFF" stroke="#1E293B" stroke-width="6"/>` +
-    `<circle cx="378" cy="355" r="10" fill="#1E293B"/><circle cx="422" cy="368" r="12" fill="#1E293B"/>` +
-    `<circle cx="448" cy="352" r="16" fill="#FFF" stroke="#1E293B" stroke-width="6"/>`,
-
-  // 1: Crowned cat
-  () =>
-    `<polygon points="325,135 355,80 390,120 400,72 410,120 445,80 475,135" fill="#FACC15" stroke="#92400E" stroke-width="7" stroke-linejoin="round"/>` +
-    `<polygon points="265,220 285,125 350,185" fill="#FDBA74" stroke="#1F2937" stroke-width="8" stroke-linejoin="round"/>` +
-    `<polygon points="535,220 515,125 450,185" fill="#FDBA74" stroke="#1F2937" stroke-width="8" stroke-linejoin="round"/>` +
-    `<ellipse cx="400" cy="295" rx="145" ry="125" fill="#FED7AA" stroke="#1F2937" stroke-width="8"/>` +
-    `<circle cx="345" cy="275" r="18" fill="#1F2937"/><circle cx="455" cy="275" r="18" fill="#1F2937"/>` +
-    `<circle cx="340" cy="268" r="5" fill="#FFF"/><circle cx="450" cy="268" r="5" fill="#FFF"/>` +
-    `<circle cx="305" cy="315" r="18" fill="#FDA4AF" opacity="0.75"/><circle cx="495" cy="315" r="18" fill="#FDA4AF" opacity="0.75"/>` +
-    `<polygon points="388,305 412,305 400,322" fill="#EC4899"/>` +
-    `<path d="M365 335 Q382 355 400 328 Q418 355 435 335" fill="none" stroke="#1F2937" stroke-width="7" stroke-linecap="round"/>` +
-    `<path d="M210 295 L290 305 M210 335 L290 330 M590 295 L510 305 M590 335 L510 330" stroke="#1F2937" stroke-width="6" stroke-linecap="round"/>`,
-
-  // 2: Pizza slices
-  () =>
-    `<polygon points="400,95 600,425 200,425" fill="#FDE047" stroke="#92400E" stroke-width="8" stroke-linejoin="round"/>` +
-    `<path d="M185 425 Q400 470 615 425 L600 390 Q400 428 200 390 Z" fill="#D97706" stroke="#78350F" stroke-width="8" stroke-linejoin="round"/>` +
-    `<circle cx="400" cy="230" r="28" fill="#EF4444" stroke="#991B1B" stroke-width="6"/>` +
-    `<circle cx="340" cy="330" r="26" fill="#EF4444" stroke="#991B1B" stroke-width="6"/>` +
-    `<circle cx="455" cy="345" r="30" fill="#EF4444" stroke="#991B1B" stroke-width="6"/>` +
-    `<circle cx="410" cy="300" r="14" fill="none" stroke="#166534" stroke-width="8"/>` +
-    `<circle cx="365" cy="260" r="12" fill="none" stroke="#166534" stroke-width="7"/>` +
-    `<path d="M295 165 Q280 130 305 100 M505 165 Q520 130 495 100" fill="none" stroke="#9CA3AF" stroke-width="7" stroke-linecap="round"/>`,
-
-  // 3: Haunted castle
-  () =>
-    `<rect x="44" y="44" width="712" height="442" rx="22" fill="#1E1B4B"/>` +
-    `<path d="M620 95 A45 45 0 1 0 665 155 A35 35 0 1 1 620 95 Z" fill="#FDE047"/>` +
-    `<rect x="230" y="235" width="340" height="215" fill="#312E81" stroke="#0F172A" stroke-width="7"/>` +
-    `<rect x="210" y="175" width="90" height="275" fill="#4338CA" stroke="#0F172A" stroke-width="7"/>` +
-    `<rect x="500" y="175" width="90" height="275" fill="#4338CA" stroke="#0F172A" stroke-width="7"/>` +
-    `<polygon points="195,175 255,95 315,175" fill="#EC4899" stroke="#0F172A" stroke-width="7"/>` +
-    `<polygon points="485,175 545,95 605,175" fill="#EC4899" stroke="#0F172A" stroke-width="7"/>` +
-    `<polygon points="340,235 400,130 460,235" fill="#A855F7" stroke="#0F172A" stroke-width="7"/>` +
-    `<path d="M360 450 L360 360 Q400 325 440 360 L440 450 Z" fill="#F59E0B" stroke="#0F172A" stroke-width="7"/>` +
-    `<path d="M130 220 Q150 170 175 220 Q180 260 165 255 Q150 245 140 255 Q125 260 130 220 Z" fill="#F8FAFC"/>` +
-    `<circle cx="145" cy="212" r="4" fill="#0F172A"/><circle cx="160" cy="212" r="4" fill="#0F172A"/>`,
-
-  // 4: Trophy rocket
-  () =>
-    `<polygon points="355,370 400,475 445,370" fill="#F97316" stroke="#EA580C" stroke-width="6"/>` +
-    `<polygon points="375,370 400,440 425,370" fill="#FDE047"/>` +
-    `<polygon points="325,280 265,365 335,345" fill="#EF4444" stroke="#1F2937" stroke-width="7" stroke-linejoin="round"/>` +
-    `<polygon points="475,280 535,365 465,345" fill="#EF4444" stroke="#1F2937" stroke-width="7" stroke-linejoin="round"/>` +
-    `<path d="M400 75 Q485 180 465 365 L335 365 Q315 180 400 75 Z" fill="#E2E8F0" stroke="#1F2937" stroke-width="8"/>` +
-    `<path d="M362 135 Q400 118 438 135 L400 75 Z" fill="#EF4444" stroke="#1F2937" stroke-width="7"/>` +
-    `<circle cx="400" cy="235" r="42" fill="#38BDF8" stroke="#1F2937" stroke-width="8"/>` +
-    `<path d="M382 222 L418 222 L412 246 Q400 258 388 246 Z" fill="#FACC15" stroke="#92400E" stroke-width="4"/>` +
-    `<circle cx="180" cy="150" r="10" fill="#FACC15"/><circle cx="620" cy="180" r="12" fill="#FACC15"/>`,
-
-  // 5: Grumpy cactus
-  () =>
-    `<polygon points="300,355 500,355 470,465 330,465" fill="#EA580C" stroke="#7C2D12" stroke-width="8" stroke-linejoin="round"/>` +
-    `<rect x="285" y="335" width="230" height="32" rx="10" fill="#FB923C" stroke="#7C2D12" stroke-width="7"/>` +
-    `<rect x="348" y="135" width="104" height="200" rx="52" fill="#22C55E" stroke="#14532D" stroke-width="8"/>` +
-    `<path d="M348 250 L275 250 Q250 250 250 220 L250 185" fill="none" stroke="#22C55E" stroke-width="46" stroke-linecap="round"/>` +
-    `<path d="M348 250 L275 250 Q250 250 250 220 L250 185" fill="none" stroke="#14532D" stroke-width="8" stroke-linecap="round"/>` +
-    `<path d="M452 225 L525 225 Q550 225 550 195 L550 165" fill="none" stroke="#22C55E" stroke-width="46" stroke-linecap="round"/>` +
-    `<path d="M452 225 L525 225 Q550 225 550 195 L550 165" fill="none" stroke="#14532D" stroke-width="8" stroke-linecap="round"/>` +
-    `<circle cx="400" cy="115" r="22" fill="#EC4899" stroke="#831843" stroke-width="6"/>` +
-    `<path d="M368 200 L392 212 M432 200 L408 212" stroke="#14532D" stroke-width="7" stroke-linecap="round"/>` +
-    `<circle cx="378" cy="222" r="8" fill="#14532D"/><circle cx="422" cy="222" r="8" fill="#14532D"/>` +
-    `<path d="M375 268 Q400 245 425 268" fill="none" stroke="#14532D" stroke-width="7" stroke-linecap="round"/>`,
-
-  // 6: Roaring dino
-  () =>
-    `<polygon points="240,180 210,150 255,155" fill="#FACC15" stroke="#14532D" stroke-width="5"/>` +
-    `<polygon points="230,240 195,220 240,215" fill="#FACC15" stroke="#14532D" stroke-width="5"/>` +
-    `<path d="M180 420 Q235 420 265 320 Q285 180 355 120 Q435 85 520 125 L520 185 L445 190 L520 225 Q505 265 445 265 L405 255 Q425 345 415 435 L350 435 L350 385 L305 385 L305 435 L235 435 Z" fill="#4ADE80" stroke="#14532D" stroke-width="8" stroke-linejoin="round"/>` +
-    `<circle cx="435" cy="140" r="12" fill="#14532D"/>` +
-    `<polygon points="455,187 470,208 485,187 500,208 515,187" fill="#FFF"/>` +
-    `<path d="M445 290 L485 280 L475 305" fill="none" stroke="#14532D" stroke-width="7" stroke-linecap="round"/>` +
-    `<path d="M555 160 L615 130 M565 205 L635 205 M555 250 L615 280" stroke="#EF4444" stroke-width="8" stroke-linecap="round"/>`,
-
-  // 7: Disco robot
-  () =>
-    `<line x1="400" y1="44" x2="400" y2="105" stroke="#64748B" stroke-width="6"/>` +
-    `<circle cx="400" cy="125" r="42" fill="#CBD5E1" stroke="#334155" stroke-width="6"/>` +
-    `<path d="M362 125 L438 125 M400 83 L400 167 M370 102 L430 102 M370 148 L430 148" stroke="#64748B" stroke-width="3"/>` +
-    `<rect x="305" y="190" width="190" height="125" rx="20" fill="#60A5FA" stroke="#1E293B" stroke-width="8"/>` +
-    `<rect x="330" y="218" width="140" height="44" rx="12" fill="#0F172A"/>` +
-    `<circle cx="365" cy="240" r="12" fill="#FACC15"/><circle cx="435" cy="240" r="12" fill="#EC4899"/>` +
-    `<path d="M355 285 L445 285" stroke="#1E293B" stroke-width="7" stroke-linecap="round"/>` +
-    `<rect x="325" y="325" width="150" height="120" rx="18" fill="#A855F7" stroke="#1E293B" stroke-width="8"/>` +
-    `<circle cx="400" cy="385" r="24" fill="#FDE047" stroke="#1E293B" stroke-width="6"/>` +
-    `<path d="M325 355 L235 295 M475 355 L565 280" stroke="#1E293B" stroke-width="14" stroke-linecap="round"/>` +
-    `<circle cx="220" cy="220" r="8" fill="#FACC15"/><circle cx="585" cy="195" r="10" fill="#EC4899"/>`,
-];
-
-export function makeBlankCanvasDataUrl(
-  label: string,
-  variantSeed?: string | number,
-): string {
-  const safe = label.replace(/[<>&"']/g, '').slice(0, 24);
-  const sceneIdx =
-    typeof variantSeed === 'number'
-      ? (hashString(label) + Math.abs(Math.trunc(variantSeed))) % BOT_DOODLE_SCENES.length
-      : variantSeed !== undefined
-        ? hashString(`${label}::${variantSeed}`) % BOT_DOODLE_SCENES.length
-        : hashString(label) % BOT_DOODLE_SCENES.length;
-  const sceneMarkup = BOT_DOODLE_SCENES[sceneIdx]();
-  const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">` +
-    `<rect width="800" height="600" fill="#FFFDF7"/>` +
-    `<rect x="24" y="24" width="752" height="552" rx="28" fill="none" stroke="#E5DEC9" stroke-width="6" stroke-dasharray="16 12"/>` +
-    sceneMarkup +
-    `<rect x="190" y="500" width="420" height="44" rx="22" fill="#F3F4F6" stroke="#E5E7EB" stroke-width="3"/>` +
-    `<text x="400" y="530" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="22" fill="#374151">${safe}</text>` +
-    `</svg>`;
-  return `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
-}
+const CARDS_PER_PLAYER = 3;
+const PROMPT_MS = 60_000;
+const VOTE_MS = 90_000;
+/** Phones hand in on their own at zero; this is how long their pictures may be on the way. */
+const GRACE_MS = 2_500;
+/** Once only vanished phones are missing, they get this long to come back. */
+const AWAY_MS = 8_000;
+const MORE_TIME_MS = 30_000;
+const MAX_ROUND_MS = 600_000;
+/** A page turns by itself after this long when its presenter does nothing. */
+const PRESENTER_MS = 40_000;
 
 export interface SketchState {
   options: SketchOptions;
-  phase: SketchPublicState['phase'];
-  seatOrder: string[];
+  language: Language;
+  phase: SketchPhase;
+  /** Album owners in the order of the exhibition. */
+  playerIds: string[];
+  /**
+   * The route of the albums, shuffled: the person who gets your picture is not
+   * necessarily the one sitting next to you and looking at your phone.
+   */
+  route: string[];
   step: number;
   totalSteps: number;
   books: SketchBook[];
-  promptChoicesByPlayer: Record<string, LocalizedText[]>;
-  pendingSubmissions: Record<string, SketchEntry>;
-  exhibitionBookIndex: number;
-  exhibitionEntryIndex: number;
-  mvpVotes: Record<string, string>;
-  winnerBookOwnerIds?: string[];
+  /** Ids of cards that are not in anybody's hand. */
+  deck: string[];
+  cards: Record<string, string[]>;
+  submissions: Record<string, SketchEntry>;
+  page: { book: number; frame: number };
+  autoPlay: boolean;
+  ballots: Record<string, SketchBallot>;
+  results?: SketchResults;
+  stageOwnerId?: string;
   phaseDeadline?: number;
+  /** The end of the round as planned, when phaseDeadline was brought forward. */
+  roundEndsAt?: number;
 }
 
-export type SketchAction =
-  | { type: 'submit_prompt'; text: string }
-  | { type: 'refresh_prompts' }
-  | { type: 'submit_drawing'; imageDataUrl: string }
-  | { type: 'submit_guess'; text: string }
-  | { type: 'exhibition_next' }
-  | { type: 'exhibition_prev' }
-  | { type: 'exhibition_select_book'; bookIndex: number }
-  | { type: 'vote_mvp'; ownerId: string }
-  | { type: 'finish_exhibition' };
+/** Fields are whatever a phone sent; every handler checks its own. */
+export type SketchAction = { type: string } & Record<string, unknown>;
 
-function bookIndexForActor(
-  seatOrder: string[],
-  actorId: string,
-  step: number,
-): number {
-  const actorIdx = seatOrder.indexOf(actorId);
-  const n = seatOrder.length;
-  return (((actorIdx - step) % n) + n) % n;
+type Step = GameStep<SketchState>;
+type Result = GameStepResult<SketchState>;
+
+const REFUSED = {
+  emptySentence: { zh: '先写点什么', en: 'Write something first' },
+  badPicture: { zh: '这张画没传成功，再交一次', en: 'That picture did not arrive. Hand it in again' },
+  tooLate: { zh: '这一轮已经结束了', en: 'This round is already over' },
+  notYours: { zh: '这一页由画册主人或房主来翻', en: 'Only the album’s owner or the host can turn the page' },
+  hostOnly: { zh: '只有房主可以操作', en: 'Only the host can do that' },
+  ownAlbum: { zh: '不能投给自己的画册', en: 'You cannot vote for your own album' },
+  noSuchDrawing: { zh: '不能投这幅画', en: 'You cannot vote for that drawing' },
+} satisfies Record<string, LocalizedText>;
+
+const refuse = (state: SketchState, error: LocalizedText): Result => ({ state, error });
+
+// ------------------------------------------------------------------ the route
+
+/** Every album ends with a guess, so the number of steps is odd. */
+const stepsFor = (players: number) => (players >= 8 ? 7 : 5);
+
+function ownerAt(state: SketchState, playerId: string, step: number): string {
+  const n = state.route.length;
+  const moved = drawsOwnSentence(n) && step > 0 ? step - 1 : step;
+  return state.route[(state.route.indexOf(playerId) - moved + n) % n];
 }
 
-function advanceSketchStep(state: SketchState, now: number): {
-  state: SketchState;
-  voiceClip: string;
-} {
-  const n = state.seatOrder.length;
-  const books = state.books.map((b) => ({
-    ...b,
-    entries: [...b.entries],
-  }));
+const bookOf = (state: SketchState, ownerId: string) =>
+  state.books.find((b) => b.ownerId === ownerId)!;
 
-  for (let actorIdx = 0; actorIdx < n; actorIdx++) {
-    const actorId = state.seatOrder[actorIdx];
-    const bIdx = bookIndexForActor(state.seatOrder, actorId, state.step);
-    const sub = state.pendingSubmissions[actorId];
-    if (sub) {
-      books[bIdx].entries.push(sub);
-    } else if (state.step === 0) {
-      const fallback = state.promptChoicesByPlayer[actorId]?.[0]?.zh ?? '派对狂欢';
-      books[bIdx].entries.push({ authorId: actorId, kind: 'prompt', text: fallback });
-    } else if (state.step % 2 === 1) {
-      books[bIdx].entries.push({
-        authorId: actorId,
-        kind: 'draw',
-        imageDataUrl: makeBlankCanvasDataUrl('Time Up!', `${actorId}:${state.step}`),
-      });
-    } else {
-      books[bIdx].entries.push({
-        authorId: actorId,
-        kind: 'guess',
-        text: '???',
-      });
-    }
+const previousEntry = (state: SketchState, playerId: string) =>
+  bookOf(state, ownerAt(state, playerId, state.step)).entries.at(-1);
+
+const isRound = (phase: SketchPhase) => phase === 'prompt' || phase === 'draw' || phase === 'guess';
+
+// ------------------------------------------------------------------ cards
+
+const CARDS = new Map(SKETCH_PROMPTS.map((p) => [p.zh, p]));
+const cardText = (id: string, language: Language) => CARDS.get(id)?.[language] ?? id;
+const cardIdOf = (text: string) => SKETCH_PROMPTS.find((p) => p.zh === text || p.en === text)?.zh;
+
+/** Cards this room has not seen come first, then the ones it saw longest ago. */
+function newDeck(usedContent: readonly string[]): string[] {
+  const used = [...new Set(usedContent)].filter((id) => CARDS.has(id));
+  const fresh = [...CARDS.keys()].filter((id) => !used.includes(id));
+  return [...shuffle(fresh), ...used];
+}
+
+// ------------------------------------------------------------------ rounds
+
+function entryForMissing(state: SketchState, playerId: string): SketchEntry {
+  const base = { authorId: playerId, kind: kindOfStep(state.step), standIn: 'timeout' as const };
+  if (base.kind === 'prompt') {
+    return { ...base, text: cardText(state.cards[playerId][0], state.language) };
   }
+  const { entries } = bookOf(state, ownerAt(state, playerId, state.step));
+  const sentence = entries.findLast((e) => e.text)?.text ?? '';
+  if (base.kind === 'draw') return { ...base, image: imageStore.putSvg(doodle(sentence)) };
+  // The sentence goes on as it was, so that the next one has something to draw. The last
+  // guess stays empty: it would look like a perfect one.
+  return state.step === state.totalSteps - 1 ? base : { ...base, text: sentence };
+}
 
-  const nextStep = state.step + 1;
-  if (nextStep >= state.totalSteps) {
+function closeRound(state: SketchState, now: number): Step {
+  const books = state.books.map((book) => {
+    const playerId = state.route.find((id) => ownerAt(state, id, state.step) === book.ownerId)!;
+    const entry = state.submissions[playerId] ?? entryForMissing(state, playerId);
+    return { ...book, entries: [...book.entries, entry] };
+  });
+  const step = state.step + 1;
+  const usedContent =
+    state.step === 0 ? books.flatMap((b) => cardIdOf(b.entries[0].text ?? '') ?? []) : undefined;
+  const next: SketchState = { ...state, books, step, submissions: {} };
+  if (step >= state.totalSteps) {
     return {
-      state: {
-        ...state,
-        books,
-        step: nextStep,
-        pendingSubmissions: {},
-        phase: 'exhibition',
-        exhibitionBookIndex: 0,
-        exhibitionEntryIndex: 0,
-        phaseDeadline: undefined,
-      },
+      ...turnTo({ ...next, phase: 'exhibition', roundEndsAt: undefined }, 0, 0, now),
       voiceClip: 'exhibition_reveal',
+      usedContent,
     };
   }
+  const drawing = kindOfStep(step) === 'draw';
+  const endsAt = now + (drawing ? state.options.drawSeconds : state.options.guessSeconds) * 1_000;
+  return {
+    state: { ...next, phase: drawing ? 'draw' : 'guess', phaseDeadline: endsAt, roundEndsAt: endsAt },
+    voiceClip: drawing ? 'start_drawing' : 'start_guessing',
+    sfx: 'cardSlide',
+    usedContent,
+  };
+}
 
-  const nextKind = nextStep % 2 === 1 ? 'draw' : 'guess';
+function handIn(state: SketchState, playerId: string, entry: SketchEntry): Result {
+  const submissions = { ...state.submissions, [playerId]: entry };
+  const next = { ...state, submissions };
+  return Object.keys(submissions).length === state.route.length
+    ? closeRound(next, Date.now())
+    : { state: next, sfx: 'cardSlide' };
+}
+
+function cleanSentence(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const text = value
+    .slice(0, 1_000)
+    .replace(/\s+/g, ' ')
+    .replace(/[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, '')
+    .trim();
+  return [...text].slice(0, SENTENCE_MAX_LENGTH).join('').trim();
+}
+
+/** The stand-in for a drawing that came too late, while the next player has not used it yet. */
+function replaceableDrawing(state: SketchState, playerId: string) {
+  if (state.phase !== 'guess') return null;
+  const ownerId = ownerAt(state, playerId, state.step - 1);
+  const entry = bookOf(state, ownerId).entries[state.step - 1];
+  const guesser = state.route.find((id) => ownerAt(state, id, state.step) === ownerId)!;
+  return entry.standIn === 'timeout' && !state.submissions[guesser] ? { ownerId } : null;
+}
+
+function submitDrawing(state: SketchState, playerId: string, action: SketchAction): Result {
+  const inTime = state.phase === 'draw' && action.step === state.step;
+  const late = action.step === state.step - 1 ? replaceableDrawing(state, playerId) : null;
+  if (!inTime && !late) return refuse(state, REFUSED.tooLate);
+  const image = imageStore.putDataUrl(action.imageDataUrl, DRAWING_MAX_BYTES);
+  if (!image) return refuse(state, REFUSED.badPicture);
+  const entry: SketchEntry = { authorId: playerId, kind: 'draw', image };
+  if (inTime) return handIn(state, playerId, entry);
   return {
     state: {
       ...state,
-      books,
-      step: nextStep,
-      pendingSubmissions: {},
-      phase: nextKind,
-      phaseDeadline:
-        now +
-        (nextKind === 'draw'
-          ? state.options.drawSeconds
-          : state.options.guessSeconds) *
-          1000,
+      books: state.books.map((b) =>
+        b.ownerId === late!.ownerId ? { ...b, entries: b.entries.with(-1, entry) } : b,
+      ),
     },
-    voiceClip: nextKind === 'draw' ? 'start_drawing' : 'start_guessing',
   };
+}
+
+function submitSentence(state: SketchState, playerId: string, seat: PlayerSeat | undefined, action: SketchAction): Result {
+  const kind = action.type === 'submit_prompt' ? 'prompt' : 'guess';
+  if (state.phase !== kind || action.step !== state.step) {
+    return isRound(state.phase) ? refuse(state, REFUSED.tooLate) : { state };
+  }
+  const text = cleanSentence(action.text);
+  if (!text) return refuse(state, REFUSED.emptySentence);
+  const standIn = action.byAi === true && seat && !seat.isBot ? ({ standIn: 'ai' } as const) : {};
+  return handIn(state, playerId, { authorId: playerId, kind, text, ...standIn });
+}
+
+function submitDoodle(state: SketchState, playerId: string, seat: PlayerSeat | undefined, action: SketchAction): Result {
+  if (state.phase !== 'draw' || action.step !== state.step) return { state };
+  if (!seat?.isBot && !seat?.botTakeover) return refuse(state, REFUSED.badPicture);
+  return handIn(state, playerId, {
+    authorId: playerId,
+    kind: 'draw',
+    image: imageStore.putSvg(doodle(previousEntry(state, playerId)?.text ?? '')),
+    ...(seat.isBot ? {} : { standIn: 'ai' as const }),
+  });
+}
+
+function refreshCards(state: SketchState, playerId: string): Result {
+  if (state.phase !== 'prompt' || state.submissions[playerId]) return { state };
+  return {
+    state: {
+      ...state,
+      cards: { ...state.cards, [playerId]: state.deck.slice(0, CARDS_PER_PLAYER) },
+      deck: [...state.deck.slice(CARDS_PER_PLAYER), ...state.cards[playerId]],
+    },
+  };
+}
+
+function takeBack(state: SketchState, playerId: string, action: SketchAction): Result {
+  if (!isRound(state.phase) || action.step !== state.step || !state.submissions[playerId]) return { state };
+  const { [playerId]: _, ...submissions } = state.submissions;
+  return { state: { ...state, submissions } };
+}
+
+function moreTime(state: SketchState, action: SketchAction, now: number): Result {
+  if (!isRound(state.phase) || action.step !== state.step) return { state };
+  const endsAt = Math.min(Math.max(state.roundEndsAt ?? now, now) + MORE_TIME_MS, now + MAX_ROUND_MS);
+  return { state: { ...state, phaseDeadline: endsAt, roundEndsAt: endsAt } };
+}
+
+// ------------------------------------------------------------------ exhibition
+
+/** After the last entry comes one more page: the first sentence next to the last guess. */
+const framesPerBook = (state: SketchState) => state.totalSteps + 1;
+const positionOf = (state: SketchState) => state.page.book * framesPerBook(state) + state.page.frame;
+
+/** How long a page stays when it turns by itself: long enough to read it out. */
+function readingTime(state: SketchState): number {
+  const entry = state.books[state.page.book].entries[state.page.frame];
+  if (!entry) return 8_000;
+  if (entry.image) return 7_000;
+  const letters = [...(entry.text ?? '')].reduce((n, ch) => n + (/\p{Script=Han}/u.test(ch) ? 1 : 0.35), 0);
+  return Math.round(4_000 + letters * 110);
+}
+
+function turnTo(state: SketchState, book: number, frame: number, now: number): Step {
+  if (book >= state.books.length) {
+    return {
+      state: { ...state, phase: 'vote', phaseDeadline: now + VOTE_MS, roundEndsAt: now + VOTE_MS },
+      voiceClip: 'sketch_vote',
+      sfx: 'revealDrum',
+    };
+  }
+  const next: SketchState = { ...state, page: { book, frame } };
+  return {
+    state: { ...next, phaseDeadline: now + (state.autoPlay ? readingTime(next) : PRESENTER_MS) },
+    sfx: frame === 0 ? 'revealDrum' : 'cardFlip',
+  };
+}
+
+function turnPage(state: SketchState, now: number): Step {
+  const { book, frame } = state.page;
+  return frame + 1 < framesPerBook(state)
+    ? turnTo(state, book, frame + 1, now)
+    : turnTo(state, book + 1, 0, now);
+}
+
+function presentAction(state: SketchState, seat: PlayerSeat | undefined, playerId: string, action: SketchAction): Result {
+  if (state.phase !== 'exhibition') return { state };
+  const now = Date.now();
+  if (action.type === 'exhibition_auto') {
+    if (typeof action.on !== 'boolean') return { state };
+    if (!seat?.isHost) return refuse(state, REFUSED.hostOnly);
+    const next = { ...state, autoPlay: action.on };
+    return { state: { ...next, phaseDeadline: now + (action.on ? readingTime(next) : PRESENTER_MS) } };
+  }
+  if (!seat?.isHost && playerId !== state.books[state.page.book].ownerId) {
+    return refuse(state, REFUSED.notYours);
+  }
+  // Somebody else turned the page a moment earlier.
+  if (action.position !== positionOf(state)) return { state };
+  if (action.type === 'exhibition_next') return turnPage(state, now);
+  const { book, frame } = state.page;
+  if (frame > 0) return turnTo(state, book, frame - 1, now);
+  // The album before belongs to somebody else, and only the host can come back from there.
+  return book > 0 && seat?.isHost ? turnTo(state, book - 1, framesPerBook(state) - 1, now) : { state };
+}
+
+// ------------------------------------------------------------------ voting
+
+const isAway = (seat: PlayerSeat) => !seat.isBot && !seat.botTakeover && !seat.connected;
+
+const votersOf = (state: SketchState, seats: PlayerSeat[]) =>
+  seats.filter((s) => state.playerIds.includes(s.id) && isVoter(s));
+
+function tally(votes: Array<string | null>): { votes: Record<string, number>; best: string[] } {
+  const counts: Record<string, number> = {};
+  for (const v of votes) if (v) counts[v] = (counts[v] ?? 0) + 1;
+  const top = Math.max(0, ...Object.values(counts));
+  return { votes: counts, best: Object.keys(counts).filter((id) => counts[id] === top) };
+}
+
+function countVotes(state: SketchState): Step {
+  const ballots = Object.values(state.ballots);
+  const albums = tally(ballots.map((b) => b.albumOwnerId));
+  const drawings = tally(ballots.map((b) => b.drawing));
+  const artists = new Set(
+    state.books.flatMap((b) => b.entries).filter((e) => drawings.best.includes(e.image ?? '')).map((e) => e.authorId),
+  );
+  const points: Record<string, number> = {};
+  for (const id of albums.best) points[id] = AWARD_POINTS.album;
+  for (const id of artists) points[id] = (points[id] ?? 0) + AWARD_POINTS.drawing;
+  return {
+    state: {
+      ...state,
+      phase: 'game_over',
+      phaseDeadline: undefined,
+      roundEndsAt: undefined,
+      results: {
+        albumVotes: albums.votes,
+        drawingVotes: drawings.votes,
+        bestAlbumOwnerIds: albums.best,
+        bestDrawings: drawings.best,
+        points,
+      },
+    },
+    sfx: Object.keys(points).length ? 'victoryFanfare' : 'cardSlide',
+    scoreDeltas: points,
+  };
+}
+
+function vote(state: SketchState, playerId: string, seats: PlayerSeat[], action: SketchAction): Result {
+  if (state.phase !== 'vote') return { state };
+  const { albumOwnerId, drawing } = action;
+  if (albumOwnerId !== null && (albumOwnerId === playerId || !state.playerIds.includes(albumOwnerId as string))) {
+    return refuse(state, REFUSED.ownAlbum);
+  }
+  const allowed = state.books.flatMap((b) => b.entries).some((e) => e.image === drawing && canVoteForDrawing(e, playerId));
+  if (drawing !== null && !allowed) return refuse(state, REFUSED.noSuchDrawing);
+  const ballot = { albumOwnerId, drawing } as SketchBallot;
+  const next = { ...state, ballots: { ...state.ballots, [playerId]: ballot } };
+  return votersOf(next, seats).every((s) => next.ballots[s.id])
+    ? countVotes(next)
+    : { state: next, sfx: 'emojiPop' };
+}
+
+// ------------------------------------------------------------------ clock
+
+/** Nobody who could still act is missing, only phones that are gone. */
+function onlyAwayMissing(state: SketchState, seats: PlayerSeat[]): boolean {
+  if (state.phase === 'vote') return votersOf(state, seats).every((s) => state.ballots[s.id] || isAway(s));
+  return state.route.every((id) => {
+    const seat = seats.find((s) => s.id === id);
+    return state.submissions[id] || !seat || isAway(seat);
+  });
+}
+
+function tickExhibition(state: SketchState, now: number, seats: PlayerSeat[]): Step | null {
+  if (now >= state.phaseDeadline!) return turnPage(state, now);
+  const owner = seats.find((s) => s.id === state.books[state.page.book].ownerId);
+  const unattended = !owner || owner.isBot || owner.botTakeover || !owner.connected;
+  const soon = now + readingTime(state);
+  return unattended && state.phaseDeadline! > soon ? { state: { ...state, phaseDeadline: soon } } : null;
+}
+
+function tickRound(state: SketchState, now: number, seats: PlayerSeat[]): Step | null {
+  const planned = state.roundEndsAt!;
+  const hurry = onlyAwayMissing(state, seats);
+  if (hurry && state.phaseDeadline === planned && planned > now + AWAY_MS) {
+    return { state: { ...state, phaseDeadline: now + AWAY_MS } };
+  }
+  if (!hurry && state.phaseDeadline! < planned) return { state: { ...state, phaseDeadline: planned } };
+  if (now < state.phaseDeadline! + GRACE_MS) return null;
+  return state.phase === 'vote' ? countVotes(state) : closeRound(state, now);
 }
 
 export const sketchGame: GameDefinition<
@@ -270,342 +401,148 @@ export const sketchGame: GameDefinition<
   id: 'sketch',
   minPlayers: 4,
   maxPlayers: 10,
-  defaultOptions: {
-    drawSeconds: 65,
-    guessSeconds: 40,
-  },
+  defaultOptions: { drawSeconds: 80, guessSeconds: 45 },
 
-  createInitialState(seats: PlayerSeat[], rawOptions: SketchOptions) {
-    const options: SketchOptions = { ...this.defaultOptions, ...rawOptions };
-    const seatOrder = seats.map((s) => s.id);
-    const totalSteps = Math.max(3, Math.min(seatOrder.length, 6));
-    const shuffledPrompts = shuffle(SKETCH_PROMPTS);
-
-    const promptChoicesByPlayer: Record<string, LocalizedText[]> = {};
-    seatOrder.forEach((id, idx) => {
-      promptChoicesByPlayer[id] = [
-        shuffledPrompts[(idx * 3) % shuffledPrompts.length],
-        shuffledPrompts[(idx * 3 + 1) % shuffledPrompts.length],
-        shuffledPrompts[(idx * 3 + 2) % shuffledPrompts.length],
-      ];
-    });
-
-    const books: SketchBook[] = seatOrder.map((id) => ({
-      ownerId: id,
-      entries: [],
-    }));
-
+  createInitialState(seats, options, context = { language: 'zh', usedContent: [] }) {
+    const playerIds = seats.map((s) => s.id);
+    const deck = newDeck(context.usedContent);
+    const cards = Object.fromEntries(playerIds.map((id) => [id, deck.splice(0, CARDS_PER_PLAYER)]));
+    const endsAt = Date.now() + PROMPT_MS;
     return {
       state: {
-        options,
+        options: { drawSeconds: options.drawSeconds, guessSeconds: options.guessSeconds },
+        language: context.language,
         phase: 'prompt',
-        seatOrder,
+        playerIds,
+        route: shuffle(playerIds),
         step: 0,
-        totalSteps,
-        books,
-        promptChoicesByPlayer,
-        pendingSubmissions: {},
-        exhibitionBookIndex: 0,
-        exhibitionEntryIndex: 0,
-        mvpVotes: {},
-        phaseDeadline: Date.now() + 45_000,
+        totalSteps: stepsFor(playerIds.length),
+        books: playerIds.map((ownerId) => ({ ownerId, entries: [] })),
+        deck,
+        cards,
+        submissions: {},
+        page: { book: 0, frame: 0 },
+        autoPlay: false,
+        ballots: {},
+        phaseDeadline: endsAt,
+        roundEndsAt: endsAt,
       },
-      voiceClip: 'game_starting',
+      voiceClip: 'sketch_start',
     };
   },
 
-  applyAction(state, actorId, action) {
-    const now = Date.now();
-
-    if (action.type === 'refresh_prompts' && state.phase === 'prompt') {
-      if (!state.seatOrder.includes(actorId) || state.pendingSubmissions[actorId]) {
-        return { state };
+  applyAction(state, playerId, action, seats) {
+    if (!state.playerIds.includes(playerId)) return { state };
+    const seat = seats.find((s) => s.id === playerId);
+    switch (action.type) {
+      case 'refresh_prompts':
+        return refreshCards(state, playerId);
+      case 'submit_prompt':
+      case 'submit_guess':
+        return submitSentence(state, playerId, seat, action);
+      case 'submit_drawing':
+        return submitDrawing(state, playerId, action);
+      case 'doodle':
+        return submitDoodle(state, playerId, seat, action);
+      case 'take_back':
+        return takeBack(state, playerId, action);
+      case 'more_time':
+        return seat?.isHost ? moreTime(state, action, Date.now()) : refuse(state, REFUSED.hostOnly);
+      case 'exhibition_next':
+      case 'exhibition_prev':
+      case 'exhibition_auto':
+        return presentAction(state, seat, playerId, action);
+      case 'vote':
+        return vote(state, playerId, seats, action);
+      case 'show_book': {
+        if (state.phase !== 'game_over') return { state };
+        if (!seat?.isHost) return refuse(state, REFUSED.hostOnly);
+        const ownerId = action.ownerId ?? undefined;
+        if (action.ownerId !== null && !state.playerIds.includes(ownerId as string)) return { state };
+        return { state: { ...state, stageOwnerId: ownerId as string | undefined }, sfx: 'cardFlip' };
       }
-      const prevSet = new Set(
-        (state.promptChoicesByPlayer[actorId] ?? []).map((p) => p.zh),
-      );
-      const pool = SKETCH_PROMPTS.filter((p) => !prevSet.has(p.zh));
-      const fresh = shuffle(pool.length >= 3 ? pool : SKETCH_PROMPTS).slice(0, 3);
-      return {
-        state: {
-          ...state,
-          promptChoicesByPlayer: {
-            ...state.promptChoicesByPlayer,
-            [actorId]: fresh,
-          },
-        },
-        sfx: 'cardFlip',
-      };
+      default:
+        return { state };
     }
-
-    if (action.type === 'submit_prompt' && state.phase === 'prompt') {
-      if (!state.seatOrder.includes(actorId) || state.pendingSubmissions[actorId]) {
-        return { state };
-      }
-      const clean = action.text.trim().slice(0, 60);
-      if (!clean) return { state, error: 'Prompt cannot be empty' };
-      const pendingSubmissions = {
-        ...state.pendingSubmissions,
-        [actorId]: { authorId: actorId, kind: 'prompt' as const, text: clean },
-      };
-      if (Object.keys(pendingSubmissions).length >= state.seatOrder.length) {
-        return {
-          ...advanceSketchStep({ ...state, pendingSubmissions }, now),
-          sfx: 'cardSlide',
-        };
-      }
-      return { state: { ...state, pendingSubmissions }, sfx: 'buttonTap' };
-    }
-
-    if (action.type === 'submit_drawing' && state.phase === 'draw') {
-      if (!state.seatOrder.includes(actorId) || state.pendingSubmissions[actorId]) {
-        return { state };
-      }
-      if (
-        typeof action.imageDataUrl !== 'string' ||
-        !action.imageDataUrl.startsWith('data:image/') ||
-        action.imageDataUrl.length > 350_000
-      ) {
-        return { state, error: 'Invalid or oversized sketch image' };
-      }
-      const pendingSubmissions = {
-        ...state.pendingSubmissions,
-        [actorId]: {
-          authorId: actorId,
-          kind: 'draw' as const,
-          imageDataUrl: action.imageDataUrl,
-        },
-      };
-      if (Object.keys(pendingSubmissions).length >= state.seatOrder.length) {
-        return {
-          ...advanceSketchStep({ ...state, pendingSubmissions }, now),
-          sfx: 'cardSlide',
-        };
-      }
-      return { state: { ...state, pendingSubmissions }, sfx: 'buttonTap' };
-    }
-
-    if (action.type === 'submit_guess' && state.phase === 'guess') {
-      if (!state.seatOrder.includes(actorId) || state.pendingSubmissions[actorId]) {
-        return { state };
-      }
-      const clean = action.text.trim().slice(0, 60);
-      if (!clean) return { state, error: 'Guess cannot be empty' };
-      const pendingSubmissions = {
-        ...state.pendingSubmissions,
-        [actorId]: { authorId: actorId, kind: 'guess' as const, text: clean },
-      };
-      if (Object.keys(pendingSubmissions).length >= state.seatOrder.length) {
-        return {
-          ...advanceSketchStep({ ...state, pendingSubmissions }, now),
-          sfx: 'cardSlide',
-        };
-      }
-      return { state: { ...state, pendingSubmissions }, sfx: 'buttonTap' };
-    }
-
-    if (state.phase === 'exhibition') {
-      if (action.type === 'exhibition_next') {
-        const currentBook = state.books[state.exhibitionBookIndex];
-        if (!currentBook) return { state };
-        if (state.exhibitionEntryIndex + 1 < currentBook.entries.length) {
-          return {
-            state: {
-              ...state,
-              exhibitionEntryIndex: state.exhibitionEntryIndex + 1,
-            },
-            sfx: 'cardFlip',
-          };
-        }
-        if (state.exhibitionBookIndex + 1 < state.books.length) {
-          return {
-            state: {
-              ...state,
-              exhibitionBookIndex: state.exhibitionBookIndex + 1,
-              exhibitionEntryIndex: 0,
-            },
-            sfx: 'revealDrum',
-          };
-        }
-        return { state };
-      }
-
-      if (action.type === 'exhibition_prev') {
-        if (state.exhibitionEntryIndex > 0) {
-          return {
-            state: {
-              ...state,
-              exhibitionEntryIndex: state.exhibitionEntryIndex - 1,
-            },
-            sfx: 'buttonTap',
-          };
-        }
-        if (state.exhibitionBookIndex > 0) {
-          const prevIdx = state.exhibitionBookIndex - 1;
-          return {
-            state: {
-              ...state,
-              exhibitionBookIndex: prevIdx,
-              exhibitionEntryIndex: Math.max(0, state.books[prevIdx].entries.length - 1),
-            },
-            sfx: 'buttonTap',
-          };
-        }
-        return { state };
-      }
-
-      if (action.type === 'exhibition_select_book') {
-        if (
-          typeof action.bookIndex !== 'number' ||
-          !Number.isInteger(action.bookIndex) ||
-          action.bookIndex < 0 ||
-          action.bookIndex >= state.books.length
-        ) {
-          return { state };
-        }
-        return {
-          state: {
-            ...state,
-            exhibitionBookIndex: action.bookIndex,
-            exhibitionEntryIndex: 0,
-          },
-          sfx: 'revealDrum',
-        };
-      }
-
-      if (action.type === 'vote_mvp') {
-        if (!state.seatOrder.includes(action.ownerId)) return { state };
-        const mvpVotes = { ...state.mvpVotes, [actorId]: action.ownerId };
-        return { state: { ...state, mvpVotes }, sfx: 'emojiPop' };
-      }
-
-      if (action.type === 'finish_exhibition') {
-        const tally = new Map<string, number>();
-        Object.values(state.mvpVotes).forEach((oid) =>
-          tally.set(oid, (tally.get(oid) ?? 0) + 1),
-        );
-        const maxVotes = Math.max(0, ...tally.values());
-        const winners =
-          maxVotes > 0
-            ? Array.from(tally.entries())
-                .filter(([, c]) => c === maxVotes)
-                .map(([id]) => id)
-            : [state.books[0]?.ownerId ?? state.seatOrder[0]];
-
-        const scoreDeltas: Record<string, number> = {};
-        for (const winnerId of winners) {
-          scoreDeltas[winnerId] = (scoreDeltas[winnerId] ?? 0) + 3;
-        }
-        for (const [ownerId, votes] of tally.entries()) {
-          if (votes > 0) {
-            scoreDeltas[ownerId] = (scoreDeltas[ownerId] ?? 0) + votes;
-          }
-        }
-
-        return {
-          state: {
-            ...state,
-            phase: 'game_over',
-            winnerBookOwnerIds: winners,
-          },
-          sfx: 'victoryFanfare',
-          scoreDeltas,
-        };
-      }
-    }
-
-    return { state };
   },
 
-  onTick(state, now) {
-    if (
-      !state.phaseDeadline ||
-      now < state.phaseDeadline ||
-      state.phase === 'exhibition' ||
-      state.phase === 'game_over'
-    ) {
-      return null;
-    }
-    return advanceSketchStep(state, now);
+  onTick(state, now, seats) {
+    if (state.phase === 'game_over') return null;
+    return state.phase === 'exhibition' ? tickExhibition(state, now, seats) : tickRound(state, now, seats);
   },
 
   forceSkipCurrent(state) {
     const now = Date.now();
-    if (state.phase === 'exhibition') {
-      return this.applyAction(state, state.seatOrder[0], { type: 'finish_exhibition' }, []);
-    }
-    if (state.phase !== 'game_over') {
-      return advanceSketchStep(state, now);
-    }
-    return { state };
+    if (state.phase === 'game_over') return { state };
+    if (state.phase === 'exhibition') return turnTo(state, state.page.book + 1, 0, now);
+    // The round is over now, but phones still hand in what is on the screen.
+    return state.phaseDeadline! <= now ? { state } : { state: { ...state, phaseDeadline: now, roundEndsAt: now } };
   },
 
-  projectPublic(state): SketchPublicState {
-    const currentBook = state.books[state.exhibitionBookIndex];
-    const revealedBook =
-      state.phase === 'exhibition' && currentBook
-        ? {
-            ownerId: currentBook.ownerId,
-            entries: currentBook.entries.slice(0, state.exhibitionEntryIndex + 1),
-          }
-        : undefined;
+  shiftDeadlines(state, deltaMs) {
+    const shift = (t: number | undefined) => (t === undefined ? undefined : t + deltaMs);
+    return { ...state, phaseDeadline: shift(state.phaseDeadline), roundEndsAt: shift(state.roundEndsAt) };
+  },
 
+  projectPublic(state) {
+    const { phase, page } = state;
+    const book = state.books[page.book];
     return {
-      phase: state.phase,
+      phase,
+      playerIds: state.playerIds,
       step: state.step,
       totalSteps: state.totalSteps,
-      submittedIds: Object.keys(state.pendingSubmissions),
-      exhibitionBookIndex: state.exhibitionBookIndex,
-      exhibitionEntryIndex: state.exhibitionEntryIndex,
-      totalBooks: state.books.length,
-      currentBookTotalEntries: currentBook?.entries.length ?? 0,
-      revealedBook,
-      allBooks: state.phase === 'game_over' ? state.books : undefined,
-      mvpVotes: state.mvpVotes,
-      winnerBookOwnerIds: state.winnerBookOwnerIds,
+      doneIds: Object.keys(phase === 'vote' ? state.ballots : state.submissions),
+      show:
+        phase === 'exhibition'
+          ? {
+              position: positionOf(state),
+              bookIndex: page.book,
+              bookCount: state.books.length,
+              frame: page.frame,
+              frameCount: framesPerBook(state),
+              ownerId: book.ownerId,
+              entries: book.entries.slice(0, page.frame + 1),
+              autoPlay: state.autoPlay,
+            }
+          : undefined,
+      books: phase === 'vote' || phase === 'game_over' ? state.books : undefined,
+      results: state.results,
+      stageOwnerId: state.stageOwnerId,
       phaseDeadline: state.phaseDeadline,
     };
   },
 
-  projectPrivate(state, playerId): SketchPrivateState {
-    const bIdx = bookIndexForActor(state.seatOrder, playerId, state.step);
-    const book = state.books[bIdx];
-    const previousEntry =
-      state.step > 0 && book ? book.entries[book.entries.length - 1] : undefined;
-
+  projectPrivate(state, playerId) {
+    const shown = ({ text, image }: SketchEntry) => (image ? { image } : { text });
+    const previous = state.phase === 'draw' || state.phase === 'guess' ? previousEntry(state, playerId) : undefined;
+    const submitted = state.submissions[playerId];
     return {
       playerId,
-      assignedBookOwnerId: book?.ownerId ?? playerId,
-      hasSubmitted: Boolean(state.pendingSubmissions[playerId]),
-      promptChoices: state.step === 0 ? state.promptChoicesByPlayer[playerId] : undefined,
-      previousEntry,
-      hasVotedMvp: Boolean(state.mvpVotes[playerId]),
+      promptChoices:
+        state.phase === 'prompt' ? state.cards[playerId].map((id) => CARDS.get(id)!) : undefined,
+      given: previous && shown(previous),
+      submitted: submitted && shown(submitted),
+      lateDrawingStep: replaceableDrawing(state, playerId) ? state.step - 1 : undefined,
+      ballot: state.phase === 'vote' ? state.ballots[playerId] : undefined,
     };
   },
 
+  botPaceMs(state) {
+    if (state.phase === 'draw') return [6_000, 16_000];
+    return [3_000, 9_000];
+  },
+
   computeBotAction(state, botId) {
-    if (state.phase === 'prompt' && !state.pendingSubmissions[botId]) {
-      const choice = state.promptChoicesByPlayer[botId]?.[0]?.zh ?? '派对狂欢';
-      return { type: 'submit_prompt', text: choice };
+    if (!isRound(state.phase) || state.submissions[botId]) return null;
+    const { step } = state;
+    if (state.phase === 'draw') return { type: 'doodle', step };
+    if (state.phase === 'prompt') {
+      const text = cardText(pickOne(state.cards[botId]), state.language);
+      return { type: 'submit_prompt', step, text, byAi: true };
     }
-    if (state.phase === 'draw' && !state.pendingSubmissions[botId]) {
-      const bIdx = bookIndexForActor(state.seatOrder, botId, state.step);
-      const prevText = state.books[bIdx]?.entries.slice(-1)[0]?.text ?? 'Art';
-      return {
-        type: 'submit_drawing',
-        imageDataUrl: makeBlankCanvasDataUrl(prevText, `${botId}:${state.step}`),
-      };
-    }
-    if (state.phase === 'guess' && !state.pendingSubmissions[botId]) {
-      const fallback = SKETCH_PROMPTS[Math.floor(Math.random() * SKETCH_PROMPTS.length)].zh;
-      return { type: 'submit_guess', text: fallback };
-    }
-    if (state.phase === 'exhibition' && !state.mvpVotes[botId]) {
-      const target =
-        state.books[Math.floor(Math.random() * state.books.length)]?.ownerId ??
-        state.seatOrder[0];
-      return { type: 'vote_mvp', ownerId: target };
-    }
-    return null;
+    const { entries } = bookOf(state, ownerAt(state, botId, step));
+    const text = guessFrom(entries.findLast((e) => e.text)?.text ?? '', state.language);
+    return { type: 'submit_guess', step, text, byAi: true };
   },
 };

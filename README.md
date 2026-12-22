@@ -1,100 +1,110 @@
 # 天鹅绒桌游盒 · Velvet Tabletop
 
-面向 **6–10 人线下聚会** 的商业级局域网多人桌游合集（Web / 手机扫码 / 电视投影大屏自适应）。开箱即用、100% 离线零外部 CDN 依赖，一台电脑或路由器局域网开机即可开桌，全员手机打开浏览器扫码秒连。
+中文 | [English](README.en.md)
 
----
+一套在家里聚会时玩的网页桌游。一台电脑运行服务，大家用手机扫码入座：手机是自己的手牌，电视或投影是公共牌桌。没有电视也能玩，公共信息会显示在每个人的手机上。
 
-## 核心特性 / Key Features
+所有图片、配音、音乐和字体都在仓库里，局域网不连外网也能玩。界面、规则和语音支持中文和英文。
 
-- **双模式自适应大屏与纯手机开局**
-  - **电视 / 投影大屏模式（`?mode=tv`）**：公共舞台渲染 4K 质感桌游场景、动态 Seedance 2.5 视频背景、公共开票/牌面/大富翁棋盘与语音法官播报，彻底解放真人主持。
-  - **纯手机同桌模式**：无需外接大屏，房主与好友直接手机上桌同玩，内置 **3D 触控防偷窥暗牌（`PrivacyPeekCard`）**——按住翻牌、松手自动锁屏盖牌。
-- **100% 离线局域网可用**：零 Google Fonts、零外部 JS/CSS CDN；全套游戏封面、14 张塔罗身份原画、12 套贵族头像、7 路 720p 循环舞台视频、74 条中英双语豆包配音与 3 首循环 BGM 全部本地打包在 `public/` 下。
-- **防回声单设备智能语音路由**：当房间连接电视/投影大屏时自动由大屏端发声、玩家手机自动静音避免回声；无大屏时自动由房主手机负责语音播报（支持任意端手动覆写开关）。
-- **断线无感重连与房主控场台（`HostControlDrawer`）**：
-  - 通过本地 `playerToken` 与 `sessionStorage` 断线秒回原席位并自动恢复私密手牌/身份。
-  - 房主随时暂停/恢复倒计时、跳过卡顿回合、增删 AI 机器人补位、为掉线好友切换 **AI 托管**、移交房主、零重扫换游戏，以及清零整晚 **派对累计积分榜**。
-- **严格服务端反作弊**：`projectPublic()` 与 `projectPrivate()` 物理隔离——公共推送永不暴露卧底词、底牌、真实身份、夜里毒杀原因（狼人杀局中 `'poison'` 统一隐匿为 `'night'`，仅终局揭晓）。
-- **完整中英双语（`简体中文` / `English`）**：实时同步全房语言、双语规则速览、双语语音法官。
+## 游戏
 
----
-
-## 内置六大经典聚会桌游 / 6-Game Roster
-
-| 游戏 | 经典机制 | 人数 | 核心亮点 |
+| 游戏 | 玩法 | 人数 | 时长 |
 | :--- | :--- | :--- | :--- |
-| **圆桌暗影：圣杯骑士**<br>*Crown & Chalice* | 阿瓦隆<br>*Avalon* | 5–10 人 | 梅林/派西维尔/莫甘娜/刺客/莫德雷德/奥伯伦；7人+ 第4任务需2失败 & 可选 **湖中仙女** 验人传盾；出征递进翻牌动画、即时投票席位徽章与本地推理标记 |
-| **月蚀古堡：暗夜审判**<br>*Moonlit Coven* | 经典狼人杀<br>*Werewolf* | 6–10 人 | **全自动中英双语语音法官**；守卫→狼人→女巫→预言家标准夜序；死神职随机拟真伪延迟防听声计时；可选首日警长（1.5票）与 **警徽移交**；屠边胜负与古堡编年史 |
-| **皇家德州：霓虹赌桌**<br>*Royal Hold'em* | 无限注德州<br>*No-Limit Hold'em* | 2–10 人 | 精确 7 选 5 评估（含 `A-2-3-4-5` 顺子与踢脚）；多人不等额 All-in 精准切分 **多级边池**；手机实时最佳牌型 + **最佳 5 张高亮**；摊牌 **Show Bluff 秀诈唬**、涨盲设置与净盈亏结算榜 |
-| **星耀大亨：财阀帝国**<br>*Metropolis Tycoon* | 聚会大富翁<br>*Monopoly* | 2–10 人 | 28 格 8×8 都会棋盘；流拍立刻触发 **10 秒全员手机实时竞拍**；免税广场累积奖池；命运轮盘/财团金库双卡堆；全棋盘点击弹出 **地契详情卡** 与名下多地产 Lv.0–Lv.4 扩建 |
-| **灵魂画手：传声晚宴**<br>*Sketch Relay* | 传声画猜<br>*Telestrations / Gartic Phone* | 4–10 人 | 全员同步出题/作画/猜词 **零等待冷场**；**94 条**双语脑洞题库支持一键换题；平滑二次贝塞尔画笔、撤销/重做、油漆桶、几何图形与超时 1.5s 自动交卷；大屏逐帧漫画画展 + **离线长图 PNG 一键导出** |
-| **假面卧底：谍影晚宴**<br>*Masquerade Undercover* | 谁是卧底<br>*Undercover* | 4–10 人 | **167 组**无重复双语精选词对（6 大分类）+ 6人+ 白板机制；实时剩余潜伏者计数、有序发言队列、**按轮次分组且可按玩家筛选的线索墙**、平票 PK 加时赛与全员投票箭线回顾 |
+| 圆桌暗影：圣杯骑士 | 阿瓦隆 | 5–10 | 20–35 分钟 |
+| 月蚀古堡：暗夜审判 | 狼人杀，不需要主持人 | 4–10 | 10–40 分钟 |
+| 皇家德州：丝绒牌桌 | 无限注德州扑克 | 2–10 | 15–45 分钟 |
+| 星耀大亨：财阀帝国 | 大富翁，带现场拍卖 | 2–10 | 20–35 分钟 |
+| 灵魂画手：传声晚宴 | 传声画猜 | 4–10 | 10–25 分钟 |
+| 假面卧底：谍影晚宴 | 谁是卧底 | 3–10 | 8–25 分钟 |
+| 红绒骰局：大话骰 | 大话骰 | 2–10 | 5–15 分钟 |
+| 双城密令 | 两队对抗，队长用一个词给提示 | 4–10 | 10–20 分钟 |
+| 一字灵犀 | 全员合作猜词，重复的提示作废 | 3–10 | 15–25 分钟 |
+| 掼蛋：四方牌局 | 掼蛋，两两搭档 | 4 | 15–90 分钟 |
 
----
+大厅会按现在的人数推荐合适的游戏。人不够可以加 AI，每款游戏都支持。
 
-## 快速开始 / Quick Start
+## 运行
 
-### 环境要求
-- Node.js `>= 20.0.0`
-- `pnpm`（建议 `>= 9`）
+需要 Node.js 20.19 以上和 pnpm。
 
-### 本地开发与测试
 ```bash
 pnpm install
-pnpm dev
-```
-开发模式默认监听 `http://localhost:3210`（同时可在终端日志中查看当前局域网网卡 IP，如 `http://192.168.x.x:3210`，方便同一 Wi-Fi 手机直接扫码加入）。
-
-### 生产构建与部署
-```bash
-pnpm install --frozen-lockfile
-pnpm typecheck
-pnpm test
 pnpm build
-PORT=3210 pnpm start
+pnpm start
 ```
-> 提示：macOS 的隔空播放接收器（AirPlay Receiver）默认占用 `5000` 与 `7000` 端口，因此本项目默认使用 `3210` 端口。
 
-### 多标签页本地单机联调技巧
-同一台电脑打开多个浏览器标签页即可独立模拟多台手机身份（独立 `playerToken` 互不覆盖）：
-- 电视 / 投影大屏端：`http://localhost:3210/?mode=tv`
-- 房主手机端：`http://localhost:3210/`
-- 玩家 2~N：`http://localhost:3210/?client=p2`、`http://localhost:3210/?client=p3` ...
+终端会列出地址。在接电视的电脑上打开 `http://localhost:3210/?mode=tv`，点「这台当大屏」，其他人用手机扫屏幕上的二维码。手机要和电脑连同一个 Wi-Fi；访客网络常常会隔离设备，扫码打不开时先检查这一点。
 
-### Docker 部署
+手机和电视的浏览器需要支持较新的 CSS：Chrome 或 Edge 111 以上，Safari 16.4 以上。
+
+### Docker
+
+容器看不到电脑在局域网里的地址，要用 `PUBLIC_URL` 告诉它，二维码才会正确：
+
 ```bash
 docker build -t velvet-tabletop .
-docker run -d -p 3210:3210 --name velvet-tabletop velvet-tabletop
+docker run -d --name velvet-tabletop -p 3210:3210 \
+  -e PUBLIC_URL=http://192.168.1.20:3210 \
+  -v velvet-data:/app/.cache \
+  velvet-tabletop
 ```
 
----
+`.cache` 里存着进行中的对局。挂载这个卷以后，更新容器不会中断牌局。
 
-## 可选环境变量与 AI 媒体生成脚本
+### 配置
 
-所有开箱即玩所需音画资产均已内置于 `public/` 目录，**无需配置任何 API Key 即可直接完整运行游戏**。
+全部可选。复制 `.env.example` 为 `.env.local` 后修改。
 
-如需开启“灵魂画手画展阶段现场动态 TTS 读字”或重新生成媒体资源，可复制 `.env.example` 为 `.env.local` 并填入密钥：
+| 变量 | 作用 |
+| :--- | :--- |
+| `PORT` | 端口，默认 3210 |
+| `PUBLIC_URL` | 手机要打开的地址，用于二维码 |
+| `DOUBAO_API_KEY` | 豆包语音。用于朗读画猜里的句子和双城密令的提示，以及运行 `pnpm gen:audio` 生成配音。不设置时由浏览器朗读 |
+| `ARK_API_KEY` | 火山方舟，只在运行 `pnpm gen:flagship-art`、`pnpm gen:flagship-videos` 和 `pnpm gen:videos` 时需要 |
+
+## 聚会时会遇到的情况
+
+- **有人掉线或锁屏**：重新打开页面会回到原来的座位和手牌。轮到他而人不在时，由 AI 代打或按弃权处理，牌局不会卡住。
+- **有人中途离开**：座位由 AI 打完这一局。
+- **有人迟到**：扫码后先旁观，下一局自动入座。
+- **房主不在**：45 秒后房主身份转给别人，回来后还给他。没有房主在线时，电视可以操作房间。
+- **所有手机都断开，或者服务重启**：对局暂停并保存，有人回来后继续。开着电视时，全部断开 20 秒后才暂停。
+- **声音**：连了电视就由电视播报，没有电视则由房主手机播报，可以在菜单里改。浏览器要求先点一下屏幕才能出声。
+
+房间没有密码。房间号只有四位，请只在可信的网络里运行，不要直接暴露到公网。
+
+## 开发
+
 ```bash
-cp .env.example .env.local
+pnpm dev         # 同一个端口提供服务和热更新
+pnpm typecheck
+pnpm test
 ```
-- `DOUBAO_API_KEY`：火山引擎豆包语音单 Key（用于 `pnpm gen:audio` 及 `/api/tts` 实时语音合成，未配置时前端自动退化至浏览器原生 `speechSynthesis`）。
-- `ARK_API_KEY`：火山方舟 Seedream 5.5 / Seedance 2.5 密钥（用于 `pnpm gen:flagship-art`、`pnpm gen:flagship-videos` 幂等生成头像、角色牌与舞台循环背景视频）。
 
----
-
-## 工程目录结构 / Architecture
+在一台电脑上模拟多人时，给每个标签页一个不同的 `client` 参数：`http://localhost:3210/?client=p2`、`?client=p3`。
 
 ```text
-├── public/                     # 本地打包的离线零 CDN 音画资源
-│   ├── audio/                  # 74 条中英配音 MP3 + 3 首循环 BGM
-│   ├── images/                 # 品牌徽章、游戏封面、14 张角色塔罗牌、12 个贵族头像
-│   └── videos/                 # 7 路 720p H.264 +faststart 大屏舞台循环背景视频
-├── scripts/                    # 幂等化 Doubao TTS / Seedream / Seedance 资源生成脚本
-├── src/
-│   ├── shared/                 # 前后端共享目录、扑克牌型评估器、分游戏契约类型 (src/shared/types/)
-│   ├── server/                 # Express + Socket.IO 房管内核、局域网网卡识别、6 大游戏状态机、词库题库
-│   └── client/                 # React 19 + Tailwind v4 UI、Audio/Haptic 引擎、画板工作室、双语 i18n
-├── tests/                      # Vitest 单元测试与真实 Socket.IO 局域网联调集成测试
-├── Dockerfile                  # 多阶段生产容器镜像构建
-└── .github/workflows/ci.yml    # GitHub Actions 自动化 typecheck / test / build
+src/shared/          两端共用：通信协议、游戏目录、房间选项、每款游戏的状态类型
+src/server/rooms/    房间：座位、房主、断线、时钟、存盘
+src/server/games/    每款游戏一个状态机，接口见 engine.ts
+src/server/data/     词库和题库
+src/client/shell/    对局外的框架：菜单、房主控制、游戏加载
+src/client/games/    每款游戏的手机和电视界面
+src/client/ui/       共用组件，PlayLayout.tsx 是手机和电视的基本版式
+tests/               规则测试、AI 自动对局、真实 Socket 的房间测试
+scripts/             生成配音、美术和标题字体
 ```
+
+### 添加一款游戏
+
+1. 在 `src/shared/types.ts` 加 id，在 `src/shared/types/` 写公开状态和私有状态的类型。
+2. 在 `src/server/games/` 实现 `GameDefinition` 并登记到 `registry.ts`。状态必须是普通 JSON；`projectPublic` 会发给房间里的所有屏幕，不能包含也不能推出秘密。
+3. 在 `src/shared/options/` 写房间选项，在 `src/shared/catalog.ts` 写介绍和规则。
+4. 在 `src/client/games/` 写界面，登记到 `src/client/shell/GameStage.tsx`。
+5. 用 `tests/helpers/simulate.ts` 让 AI 打完整局，检查每一步的规则。
+
+标题字体只包含界面里出现过的字。改了标题后运行 `scripts/build-display-font.py`，用法写在文件开头。
+
+## 素材
+
+标题字体取自 [Noto Serif CJK](https://github.com/notofonts/noto-cjk)，使用 SIL Open Font License 1.1。图片、视频和配音由生成模型制作。

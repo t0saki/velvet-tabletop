@@ -50,11 +50,6 @@ const JOBS: VideoJob[] = [
       'Art-Deco gleaming golden and emerald metropolis night skyline viewed from an upscale penthouse terrace, sweeping golden searchlights and shimmering skyscraper windows, luxury roaring-twenties atmosphere, slow camera drift, no people, no text.',
   },
   {
-    filename: 'stage-sketch.mp4',
-    prompt:
-      'Vibrant upscale midnight neon art salon, floating gilded picture frames and soft glowing pastel paint dust particles drifting in warm studio lighting, creative glamorous party lounge atmosphere, slow camera drift, no people, no text.',
-  },
-  {
     filename: 'stage-undercover.mp4',
     prompt:
       'Opulent Venetian midnight masquerade ballroom with deep plum velvet drapes, crystal chandelier candlelight, ornate gold-filigree masquerade masks resting on dark marble, mysterious romantic ambiance, slow camera float, no people, no text.',

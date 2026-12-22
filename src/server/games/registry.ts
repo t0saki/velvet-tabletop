@@ -6,8 +6,11 @@ import { texasGame } from './texas.js';
 import { monopolyGame } from './monopoly.js';
 import { sketchGame } from './sketch.js';
 import { undercoverGame } from './undercover.js';
+import { guandanGame } from './guandan.js';
+import { onewordGame } from './oneword.js';
+import { codewordsGame } from './codewords.js';
+import { liarsdiceGame } from './liarsdice.js';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const GAME_REGISTRY: Record<GameId, GameDefinition<any, any, any, any, any>> = {
   avalon: avalonGame,
   werewolf: werewolfGame,
@@ -15,6 +18,10 @@ export const GAME_REGISTRY: Record<GameId, GameDefinition<any, any, any, any, an
   monopoly: monopolyGame,
   sketch: sketchGame,
   undercover: undercoverGame,
+  guandan: guandanGame,
+  oneword: onewordGame,
+  codewords: codewordsGame,
+  liarsdice: liarsdiceGame,
 };
 
 export function getGameDefinition(gameId: GameId) {

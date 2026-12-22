@@ -6,7 +6,11 @@ export type GameId =
   | 'texas'
   | 'monopoly'
   | 'sketch'
-  | 'undercover';
+  | 'undercover'
+  | 'liarsdice'
+  | 'codewords'
+  | 'oneword'
+  | 'guandan';
 
 export type Language = 'zh' | 'en';
 
@@ -25,6 +29,14 @@ export interface PlayerSeat {
   botTakeover?: boolean;
   ready: boolean;
   score: number;
+}
+
+/** Arrived while a match was running; takes a seat as soon as the room is back in the lobby. */
+export interface WaitingGuest {
+  id: string;
+  name: string;
+  avatarId: string;
+  connected: boolean;
 }
 
 export interface EmojiReaction {
@@ -57,22 +69,18 @@ export interface RoomPublicState {
   selectedGameId: GameId;
   gameOptions: Record<string, unknown>;
   status: RoomStatus;
+  /** Increases with every match, so clients can reset per-match UI state. */
+  matchId: number;
   language: Language;
   seats: PlayerSeat[];
+  waiting: WaitingGuest[];
   hasTvConnected: boolean;
   gamePublic: unknown;
   activeVoiceClip?: ActiveVoiceClip;
   lastSfx?: { name: string; seq: number };
-  recentReactions: EmojiReaction[];
+  /** Server timestamp; while set, countdowns are frozen at this moment. */
+  pausedAt?: number;
+  /** Every phone is gone while a TV is still on: the match stands still until one is back. */
+  waitingForPlayers: boolean;
   serverTime: number;
-}
-
-export interface ClientJoinPayload {
-  roomCode?: string;
-  playerToken: string;
-  name?: string;
-  avatarId?: string;
-  role: 'player' | 'tv';
-  language?: Language;
-  hostMode?: HostMode;
 }

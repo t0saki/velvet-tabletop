@@ -5,3 +5,7 @@ export * from './types/texas.js';
 export * from './types/monopoly.js';
 export * from './types/sketch.js';
 export * from './types/undercover.js';
+export * from './types/liarsdice.js';
+export * from './types/codewords.js';
+export * from './types/oneword.js';
+export * from './types/guandan.js';

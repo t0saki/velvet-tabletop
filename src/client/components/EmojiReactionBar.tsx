@@ -1,47 +1,68 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Smile, X } from 'lucide-react';
 import { REACTION_EMOJIS } from '../../shared/catalog.js';
+import { useI18n } from '../i18n/useI18n.js';
 import type { EmojiReaction } from '../../shared/types.js';
-import { soundEngine } from '../audio/soundEngine.js';
 
-export const EmojiReactionBar: React.FC<{
-  onSend: (emoji: string) => void;
-}> = ({ onSend }) => {
+/** Lives in the header, where it can never cover a card or a button of the game. */
+export const EmojiReactionBar: React.FC<{ onSend: (emoji: string) => void }> = ({ onSend }) => {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const closeOutside = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, [open]);
+
   return (
-    <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/10 bg-[#141824]/85 px-3 py-1.5 shadow-xl backdrop-blur-md">
-      {REACTION_EMOJIS.map((emoji) => (
-        <button
-          key={emoji}
-          type="button"
-          onClick={() => {
-            soundEngine.playSfx('emojiPop');
-            onSend(emoji);
-          }}
-          className="flex h-8 w-8 items-center justify-center rounded-full text-lg transition-transform hover:scale-125 active:scale-95"
-        >
-          {emoji}
-        </button>
-      ))}
+    <div ref={root} className="relative shrink-0">
+      <button
+        type="button"
+        aria-label={t('reactions')}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-white/5 text-gold-soft"
+      >
+        {open ? <X className="h-4 w-4" /> : <Smile className="h-4 w-4" />}
+      </button>
+      {open && (
+        <div className="absolute top-full right-0 mt-3 grid w-max grid-cols-4 gap-1 rounded-2xl border border-white/15 bg-panel p-1.5 shadow-2xl">
+          {REACTION_EMOJIS.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              aria-label={emoji}
+              onClick={() => onSend(emoji)}
+              className="flex h-11 w-11 items-center justify-center rounded-xl text-2xl active:scale-90"
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 };
 
-export const FloatingReactionsOverlay: React.FC<{
-  reactions: EmojiReaction[];
-}> = ({ reactions }) => {
-  if (!reactions || reactions.length === 0) return null;
-  return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-20 z-30 flex justify-center overflow-hidden">
-      <div className="flex flex-wrap justify-center gap-2 px-4">
-        {reactions.slice(-6).map((r) => (
-          <div
-            key={r.id}
-            className="animate-bounce rounded-full border border-[#D4AF37]/30 bg-black/75 px-3 py-1 text-sm shadow-lg backdrop-blur"
-          >
-            <span className="mr-1.5 text-base">{r.emoji}</span>
-            <span className="text-xs font-medium text-[#F3E09F]">{r.playerName}</span>
-          </div>
-        ))}
+export const FloatingReactions: React.FC<{ reactions: EmojiReaction[] }> = ({ reactions }) => (
+  <div aria-hidden className="pointer-events-none fixed inset-x-0 bottom-24 z-40 h-0">
+    {reactions.map((r) => (
+      <div
+        key={r.id}
+        className="animate-float-up absolute bottom-0 flex flex-col items-center"
+        // Spread by sender so simultaneous reactions do not stack.
+        style={{ left: `${8 + (((r.seatIndex + 1) * 37 + parseInt(r.id.slice(0, 2), 16)) % 80)}%` }}
+      >
+        <span className="text-4xl drop-shadow-lg">{r.emoji}</span>
+        <span className="mt-1 rounded-full bg-black/70 px-2 py-0.5 text-2xs font-bold text-gold-soft">
+          {r.playerName}
+        </span>
       </div>
-    </div>
-  );
-};
+    ))}
+  </div>
+);

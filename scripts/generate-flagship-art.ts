@@ -27,42 +27,61 @@ interface ArtJob {
   prompt: string;
 }
 
-const TAROT_STYLE =
-  'Luxury dark velvet & gold-foil board game tarot card portrait illustration, dramatic chiaroscuro rim lighting, ornate filigree frame accents, rich painterly fantasy art, pitch dark background, NO text, NO letters, NO numbers, NO watermarks.';
+// Everything looks like a hand-pulled print: a few flat inks and thick carved lines.
+const FLAT =
+  'Flat opaque ink shapes with crisp, slightly irregular hand-cut edges. Strictly no gradients, no glow, no light effects, no shading, no 3D, no photorealism, no fur texture, no ornamental frame. No text, no letters, no numbers, no signature, no watermark.';
+
+const ROLE_STYLE =
+  'Bust or half figure, centred, one plain disc behind the head. Style: bold woodcut print like an antique European playing card, thick carved lines, big simple shapes, one plain black line as border. Four inks: near-black, ivory, warm gold and';
 
 const AVATAR_STYLE =
-  'Upscale anthropomorphic masquerade salon portrait bust, dark obsidian and gold velvet backdrop, warm rim light, luxury tabletop game character icon, crisp centered portrait, NO text, NO letters, NO numbers.';
+  'One single head facing front, perfectly centred, about 75 percent of the height, no clothes, no hat. Recognisable at 32 pixels. Style: hand-pulled linocut like 1950s matchbox labels, two or three inks. One solid muted background colour:';
 
-const ROLE_JOBS: Array<{ id: string; desc: string }> = [
-  { id: 'merlin', desc: 'Wise bearded archmage in midnight-blue velvet robes adorned with golden stars, holding a glowing crystal-tipped staff' },
-  { id: 'percival', desc: 'Noble silver-armored paladin knight with radiant royal blue mantle and gleaming crest shield' },
-  { id: 'loyal', desc: 'Valiant Arthurian round-table knight in polished steel and royal blue-gold cape holding a ceremonial sword upright' },
-  { id: 'morgana', desc: 'Enchanting dark sorceress in violet and gold velvet gown holding an ornate silver illusion mirror with swirling twilight mist' },
-  { id: 'assassin', desc: 'Hooded shadow assassin in obsidian leather and gold trim holding a gleaming curved obsidian dagger, emerald eyes' },
-  { id: 'mordred', desc: 'Imposing dark dread lord in horned obsidian and crimson-gold plate armor radiating menacing authority' },
-  { id: 'oberon', desc: 'Eerie masked fey shadow phantom emerging from silver moonlit forest mist with glowing violet eyes and thorny crown' },
-  { id: 'minion', desc: 'Sinister dark cultist knight in blackened steel helm with glowing crimson crest and shadow cloak' },
-  { id: 'werewolf', desc: 'Ferocious aristocratic gothic werewolf in tattered crimson velvet coat under a blood-red lunar eclipse, glowing amber eyes' },
-  { id: 'villager', desc: 'Determined Victorian manor townsfolk holding a warm glowing brass lantern against dark castle shadows' },
-  { id: 'seer', desc: 'Mystic gothic fortune-teller in starry indigo cloak gazing into a levitating luminous moonlit crystal orb' },
-  { id: 'witch', desc: 'Enigmatic gothic alchemist in plum velvet holding a glowing emerald elixir vial in one hand and a shadowy violet poison flask in the other' },
-  { id: 'hunter', desc: 'Rugged silver-bullet monster hunter in weathered leather trenchcoat holding an ornate silver-engraved flintlock rifle' },
-  { id: 'guard', desc: 'Stalwart armored temple guardian holding a massive golden lion-crested tower shield in front of iron manor gates' },
+const ROLE_JOBS: Array<{ id: string; desc: string; ink: string }> = [
+  { id: 'merlin', desc: 'the wise wizard Merlin: long white beard, plain pointed hood, an owl on his shoulder, gold disc', ink: 'royal blue' },
+  { id: 'percival', desc: 'the young knight Percival, helmet under his arm, short hair, looking with doubt at two small theatre masks he holds up, gold disc', ink: 'royal blue' },
+  { id: 'loyal', desc: 'a loyal knight in simple armour with open visor, one hand on the heart, sword upright, gold disc', ink: 'royal blue' },
+  { id: 'assassin', desc: 'an assassin: deep hood, only the eyes visible, a short dagger held upright in front of the face, red disc', ink: 'deep red' },
+  { id: 'morgana', desc: 'the sorceress Morgana: a stern middle-aged queen with long black hair, high-necked dark robe, a raven on her raised hand, red disc', ink: 'deep red' },
+  { id: 'mordred', desc: 'the traitor prince Mordred: closed black helmet with a spiked crown on top, broken sword, red disc', ink: 'deep red' },
+  { id: 'oberon', desc: 'Oberon, a lonely masked forest king with stag antlers and a cloak of leaves, bare trees behind, red disc', ink: 'deep red' },
+  { id: 'minion', desc: 'a henchman: broad face with an eye patch, simple kettle helmet, sly grin, a finger on the lips, red disc', ink: 'deep red' },
+  { id: 'werewolf', desc: 'a werewolf: big wolf head and shoulders wearing a plain villager\'s coat, red disc', ink: 'deep red' },
+  { id: 'villager', desc: 'a sleepy villager in a nightcap holding a lantern, gold disc', ink: 'moss green' },
+  { id: 'seer', desc: 'an old seer woman with a headscarf, one hand over a plain crystal ball in which a single open eye is seen, gold disc', ink: 'royal blue' },
+  { id: 'witch', desc: 'a village witch with a wide pointed hat holding up two small bottles, one with a heart, one with a skull, gold disc', ink: 'plum purple' },
+  { id: 'hunter', desc: 'a grey-bearded hunter with a feathered hat, an old long hunting horn and a crossbow on his shoulder, gold disc', ink: 'moss green' },
+  { id: 'guard', desc: 'a night watchman with a kettle helmet behind a big round shield, halberd upright, gold disc', ink: 'royal blue' },
+  { id: 'civilian', desc: 'a pear with a friendly calm face wearing a small bow tie, gold disc', ink: 'moss green' },
+  { id: 'undercover', desc: 'a red apple with a sly sideways look, holding a flat paper pear mask on a stick beside its face, plum disc', ink: 'plum purple and red' },
+  { id: 'blank', desc: 'an egg with no face at all, wearing a small bow tie, grey-blue disc', ink: 'grey blue' },
 ];
 
-const AVATAR_JOBS: Array<{ id: string; desc: string }> = [
-  { id: 'crown', desc: 'Regal aristocratic lion-hearted gentleman wearing a burnished golden crown and emerald velvet smoking jacket' },
-  { id: 'fox', desc: 'Dapper sly red fox gentleman wearing a black velvet tuxedo, gold monocle, and silk bow tie' },
-  { id: 'wolf', desc: 'Distinguished silver-furred nobleman wolf wearing a high-collared crimson and gold gothic coat' },
-  { id: 'owl', desc: 'Wise midnight barn owl scholar wearing brass spectacles, velvet waistcoat, and tiny golden pocket watch' },
-  { id: 'cat', desc: 'Glamorous sleek black velvet cat diva wearing a pearl necklace and golden masquerade tiara' },
-  { id: 'dragon', desc: 'Majestic emerald-and-gold eastern dragon aristocrat in embroidered imperial silk brocade' },
-  { id: 'mask', desc: 'Mysterious Venetian phantom opera figure wearing a half-face ornate gold filigree masquerade mask and plum cape' },
-  { id: 'unicorn', desc: 'Iridescent celestial white unicorn portrait with golden spiral horn and shimmering sapphire mane' },
-  { id: 'lion', desc: 'Proud golden-maned lion knight wearing polished gold-trimmed royal paladin shoulder plates' },
-  { id: 'swan', desc: 'Graceful ivory swan duchess wearing a sparkling diamond choker and silver feather collar' },
-  { id: 'octopus', desc: 'Clever steampunk kraken baron wearing a tiny brass-goggled top hat and velvet waistcoat' },
-  { id: 'panda', desc: 'Jovial giant panda tycoon wearing a burgundy silk vest, round golden glasses, and holding gold coins' },
+const AVATAR_JOBS: Array<{ id: string; background: string }> = [
+  { id: 'fox', background: 'brick red' },
+  { id: 'cat', background: 'mustard' },
+  { id: 'owl', background: 'deep teal' },
+  { id: 'panda', background: 'dusty pink' },
+  { id: 'rabbit', background: 'cobalt blue' },
+  { id: 'tiger', background: 'moss green' },
+  { id: 'frog', background: 'plum' },
+  { id: 'penguin', background: 'burnt orange' },
+  { id: 'bear', background: 'pale sky blue' },
+  { id: 'pig', background: 'olive' },
+  { id: 'octopus', background: 'sand' },
+  { id: 'wolf', background: 'rust brown' },
+  { id: 'crocodile', background: 'lavender' },
+  { id: 'hedgehog', background: 'mint' },
+  { id: 'whale', background: 'coral' },
+  { id: 'dog', background: 'slate blue' },
+  { id: 'lion', background: 'deep teal' },
+  { id: 'goose', background: 'brick red' },
+  { id: 'shark', background: 'warm cream' },
+  { id: 'bee', background: 'cobalt blue' },
+  { id: 'dragon', background: 'burnt orange' },
+  { id: 'ghost', background: 'plum' },
+  { id: 'alien', background: 'slate blue' },
+  { id: 'cactus', background: 'dusty pink' },
 ];
 
 const ALL_JOBS: ArtJob[] = [
@@ -70,13 +89,13 @@ const ALL_JOBS: ArtJob[] = [
     outPath: path.join(ROLES_DIR, `${r.id}.webp`),
     size: '960x1280' as const,
     cropFilter: 'scale=480:640:force_original_aspect_ratio=increase,crop=480:640',
-    prompt: `${r.desc}. ${TAROT_STYLE}`,
+    prompt: `Playing-card illustration of ${r.desc}. ${ROLE_STYLE} ${r.ink}. ${FLAT}`,
   })),
   ...AVATAR_JOBS.map((a) => ({
     outPath: path.join(AVATARS_DIR, `${a.id}.webp`),
     size: '1024x1024' as const,
     cropFilter: 'scale=256:256:force_original_aspect_ratio=increase,crop=256:256',
-    prompt: `${a.desc}. ${AVATAR_STYLE}`,
+    prompt: `Avatar of a ${a.id}. ${AVATAR_STYLE} ${a.background}. ${FLAT}`,
   })),
 ];
 
@@ -149,7 +168,7 @@ async function main() {
     await Promise.all(ALL_JOBS.slice(i, i + 4).map((j) => generateOne(j)));
   }
   fs.rmSync(TMP_DIR, { recursive: true, force: true });
-  console.log('All 26 Seedream 5.5 flagship art assets complete.');
+  console.log(`All ${ALL_JOBS.length} pictures are there.`);
 }
 
 main().catch((err) => {

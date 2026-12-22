@@ -1,579 +1,329 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Brush,
-  Circle,
-  Eraser,
-  Minus,
-  PaintBucket,
-  Redo2,
-  Square,
-  Trash2,
-  Undo2,
-} from 'lucide-react';
+import { Circle, Eraser, Minus, PaintBucket, PenLine, Redo2, Square, Trash2, Undo2 } from 'lucide-react';
+import { DRAWING_MAX_BYTES } from '../../shared/types/sketch.js';
+import type { LocalizedText } from '../../shared/types/common.js';
 import { useI18n } from '../i18n/useI18n.js';
+import { loadDraft, saveDraft } from './sketch/draft.js';
+import { SketchPad, type Tool } from './sketch/pad.js';
+import { useAtDeadline } from './sketch/shared.js';
+import { T } from './sketch/text.js';
 
-const PALETTE = [
-  '#111827',
-  '#EF4444',
-  '#F97316',
-  '#FACC15',
-  '#22C55E',
-  '#06B6D4',
-  '#3B82F6',
-  '#A855F7',
-  '#EC4899',
-  '#92400E',
-  '#9CA3AF',
-  '#FFFFFF',
+const COLOURS = [
+  '#1f1d1b', '#8d939c', '#8a5a33', '#f6d3b3', '#d9362e', '#f28a2e',
+  '#f7cf3d', '#3f9a4f', '#7cc4ea', '#2f6fd0', '#8a5ac8', '#ef86ad',
 ];
+const SIZES = [5, 11, 22, 44];
+const SHAPES = ['line', 'rect', 'oval'] as const;
+type Shape = (typeof SHAPES)[number];
+const SHAPE_ICONS: Record<Shape, React.ReactNode> = {
+  line: <Minus className="h-5 w-5 -rotate-45" />,
+  rect: <Square className="h-5 w-5" />,
+  oval: <Circle className="h-5 w-5" />,
+};
+const DRAFT_DELAY_MS = 400;
 
-const BRUSH_SIZES = [4, 9, 16, 28];
+/** The short row of the toolbar that currently shows choices. */
+type Tray = 'colours' | 'shapes' | 'sizes';
 
-type DrawTool = 'brush' | 'line' | 'rect' | 'circle' | 'fill' | 'eraser';
-
-interface Point {
-  x: number;
-  y: number;
-}
-
-function midpoint(a: Point, b: Point): Point {
-  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-}
-
-function hexToRgba(hex: string): [number, number, number, number] {
-  const clean = hex.replace('#', '');
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  return [r, g, b, 255];
-}
-
-function drawShape(
-  ctx: CanvasRenderingContext2D,
-  tool: 'line' | 'rect' | 'circle',
-  start: Point,
-  end: Point,
-  strokeColor: string,
-  lineWidth: number,
-) {
-  ctx.save();
-  ctx.strokeStyle = strokeColor;
-  ctx.lineWidth = lineWidth;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.beginPath();
-
-  if (tool === 'line') {
-    ctx.moveTo(start.x, start.y);
-    ctx.lineTo(end.x, end.y);
-    ctx.stroke();
-  } else if (tool === 'rect') {
-    const x = Math.min(start.x, end.x);
-    const y = Math.min(start.y, end.y);
-    const w = Math.abs(end.x - start.x);
-    const h = Math.abs(end.y - start.y);
-    ctx.strokeRect(x, y, w, h);
-  } else {
-    const cx = (start.x + end.x) / 2;
-    const cy = (start.y + end.y) / 2;
-    const rx = Math.max(1, Math.abs(end.x - start.x) / 2);
-    const ry = Math.max(1, Math.abs(end.y - start.y) / 2);
-    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  ctx.restore();
-}
-
-export const DrawingCanvas: React.FC<{
-  onSubmit: (dataUrl: string) => void;
+const ToolButton: React.FC<{
+  label: LocalizedText;
+  active?: boolean;
   disabled?: boolean;
+  onClick: () => void;
+  className?: string;
+  children: React.ReactNode;
+}> = ({ label, active, disabled, onClick, className = '', children }) => {
+  const { pick } = useI18n();
+  return (
+    <button
+      type="button"
+      aria-label={pick(label)}
+      aria-pressed={active}
+      disabled={disabled}
+      onClick={onClick}
+      className={`flex h-11 min-w-0 flex-1 items-center justify-center rounded-xl border disabled:opacity-35 ${
+        active ? 'border-gold-bright bg-gold/25 text-gold-soft' : 'border-white/12 bg-white/5 text-slate-200'
+      } ${className}`}
+    >
+      {children}
+    </button>
+  );
+};
+
+/**
+ * Paper, tools and the button to hand it in, filling whatever height is left. The picture is
+ * only gone once the server has it: a refusal or a lost connection leaves everything as it was.
+ */
+export const DrawingCanvas: React.FC<{
+  /** Same key, same drawing: a reload brings it back. */
+  draftKey: string;
   deadline?: number;
-}> = ({ onSubmit, disabled, deadline }) => {
-  const { lang } = useI18n();
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const drawingRef = useRef(false);
-  const pointsRef = useRef<Point[]>([]);
-  const lastMidRef = useRef<Point | null>(null);
-  const shapeStartRef = useRef<Point | null>(null);
-  const shapeSnapshotRef = useRef<ImageData | null>(null);
-  const undoStackRef = useRef<ImageData[]>([]);
-  const redoStackRef = useRef<ImageData[]>([]);
-  const hasDrawnRef = useRef(false);
-  const submittedRef = useRef(false);
-  const disabledRef = useRef(Boolean(disabled));
-  const onSubmitRef = useRef(onSubmit);
+  paused: boolean;
+  /** Resolves to true when the server took the picture. */
+  onSubmit: (dataUrl: string) => Promise<boolean>;
+}> = ({ draftKey, deadline, paused, onSubmit }) => {
+  const { pick } = useI18n();
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const pad = useRef<SketchPad | null>(null);
+  const pointer = useRef<number | null>(null);
+  const draftTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const [color, setColor] = useState('#111827');
-  const [size, setSize] = useState(9);
-  const [tool, setTool] = useState<DrawTool>('brush');
-  const [historyCounts, setHistoryCounts] = useState({ undo: 0, redo: 0 });
+  const [tool, setTool] = useState<Tool>('pen');
+  const [shape, setShape] = useState<Shape>('line');
+  const [colour, setColour] = useState(COLOURS[0]);
+  const [size, setSize] = useState(SIZES[1]);
+  const [tray, setTray] = useState<Tray>('colours');
+  const [history, setHistory] = useState({ undo: false, redo: false });
+  const [sending, setSending] = useState(false);
+  const [notSent, setNotSent] = useState(false);
+  const [askBlank, setAskBlank] = useState(false);
+  const inFlight = useRef(false);
+
+  const saveNow = useCallback(() => {
+    clearTimeout(draftTimer.current);
+    const p = pad.current;
+    if (p) saveDraft('drawing', draftKey, p.isBlank() ? '' : p.toDataUrl(DRAWING_MAX_BYTES));
+  }, [draftKey]);
+
+  const changed = useCallback(() => {
+    const p = pad.current!;
+    setHistory({ undo: p.canUndo, redo: p.canRedo });
+    setAskBlank(false);
+    clearTimeout(draftTimer.current);
+    draftTimer.current = setTimeout(saveNow, DRAFT_DELAY_MS);
+  }, [saveNow]);
 
   useEffect(() => {
-    disabledRef.current = Boolean(disabled);
-  }, [disabled]);
+    pad.current = new SketchPad(canvas.current!);
+    const draft = loadDraft('drawing', draftKey);
+    if (draft) void pad.current.load(draft).catch(() => {});
+    window.addEventListener('pagehide', saveNow);
+    return () => {
+      window.removeEventListener('pagehide', saveNow);
+      clearTimeout(draftTimer.current);
+    };
+  }, [draftKey, saveNow]);
 
-  useEffect(() => {
-    onSubmitRef.current = onSubmit;
-  }, [onSubmit]);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
-    ctx.fillStyle = '#FFFDF7';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    undoStackRef.current = [];
-    redoStackRef.current = [];
-    hasDrawnRef.current = false;
-    submittedRef.current = false;
-    setHistoryCounts({ undo: 0, redo: 0 });
-  }, []);
-
-  const syncHistoryCounts = () => {
-    setHistoryCounts({
-      undo: undoStackRef.current.length,
-      redo: redoStackRef.current.length,
-    });
+  const submit = async (): Promise<void> => {
+    const p = pad.current;
+    if (!p || inFlight.current) return;
+    p.end();
+    pointer.current = null;
+    inFlight.current = true;
+    setSending(true);
+    setNotSent(false);
+    saveNow();
+    const taken = await onSubmit(p.toDataUrl(DRAWING_MAX_BYTES));
+    inFlight.current = false;
+    setSending(false);
+    setNotSent(!taken);
   };
 
-  const pushHistoryBeforeEdit = () => {
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d', { willReadFrequently: true });
-    if (!canvas || !ctx) return;
-    const snap = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    undoStackRef.current = [...undoStackRef.current.slice(-19), snap];
-    redoStackRef.current = [];
-    syncHistoryCounts();
-  };
+  useAtDeadline(deadline, paused, () => {
+    if (pad.current && !pad.current.isBlank()) void submit();
+  });
 
-  const getCoords = (e: React.PointerEvent<HTMLCanvasElement>): Point => {
-    const canvas = canvasRef.current!;
-    const rect = canvas.getBoundingClientRect();
+  const locked = paused || sending;
+
+  const pointOf = (e: { clientX: number; clientY: number }) => {
+    const box = canvas.current!.getBoundingClientRect();
     return {
-      x: ((e.clientX - rect.left) / rect.width) * canvas.width,
-      y: ((e.clientY - rect.top) / rect.height) * canvas.height,
+      x: ((e.clientX - box.left) / box.width) * canvas.current!.width,
+      y: ((e.clientY - box.top) / box.height) * canvas.current!.height,
     };
   };
-
-  const floodFill = (startX: number, startY: number, fillHex: string): boolean => {
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d', { willReadFrequently: true });
-    if (!canvas || !ctx) return false;
-
-    const w = canvas.width;
-    const h = canvas.height;
-    const x0 = Math.max(0, Math.min(w - 1, Math.floor(startX)));
-    const y0 = Math.max(0, Math.min(h - 1, Math.floor(startY)));
-    const img = ctx.getImageData(0, 0, w, h);
-    const data = img.data;
-    const idx0 = (y0 * w + x0) * 4;
-    const sr = data[idx0];
-    const sg = data[idx0 + 1];
-    const sb = data[idx0 + 2];
-    const [fr, fg, fb, fa] = hexToRgba(fillHex);
-
-    if (Math.abs(sr - fr) < 8 && Math.abs(sg - fg) < 8 && Math.abs(sb - fb) < 8) {
-      return false;
-    }
-
-    pushHistoryBeforeEdit();
-
-    const visited = new Uint8Array(w * h);
-    const stack = [x0, y0];
-    const tol = 32;
-
-    while (stack.length > 0) {
-      const y = stack.pop()!;
-      const x = stack.pop()!;
-      const pos = y * w + x;
-      if (visited[pos]) continue;
-      const p = pos * 4;
-      if (
-        Math.abs(data[p] - sr) > tol ||
-        Math.abs(data[p + 1] - sg) > tol ||
-        Math.abs(data[p + 2] - sb) > tol
-      ) {
-        continue;
-      }
-      visited[pos] = 1;
-      data[p] = fr;
-      data[p + 1] = fg;
-      data[p + 2] = fb;
-      data[p + 3] = fa;
-      if (x > 0) stack.push(x - 1, y);
-      if (x < w - 1) stack.push(x + 1, y);
-      if (y > 0) stack.push(x, y - 1);
-      if (y < h - 1) stack.push(x, y + 1);
-    }
-    ctx.putImageData(img, 0, 0);
-    return true;
+  const lift = (e: React.PointerEvent) => {
+    if (e.pointerId !== pointer.current) return;
+    pointer.current = null;
+    pad.current!.end();
+    changed();
   };
 
-  const handleExport = useCallback(() => {
-    if (submittedRef.current || disabledRef.current) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    submittedRef.current = true;
-    let url = canvas.toDataURL('image/webp', 0.78);
-    if (!url.startsWith('data:image/webp')) {
-      url = canvas.toDataURL('image/png');
-    }
-    onSubmitRef.current(url);
-  }, []);
-
-  useEffect(() => {
-    if (!deadline || disabled) return;
-    const checkDeadline = () => {
-      if (
-        deadline - Date.now() <= 1500 &&
-        hasDrawnRef.current &&
-        !submittedRef.current &&
-        !disabledRef.current
-      ) {
-        handleExport();
-      }
-    };
-    checkDeadline();
-    const timer = window.setInterval(checkDeadline, 250);
-    return () => window.clearInterval(timer);
-  }, [deadline, disabled, handleExport]);
-
-  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (disabled || submittedRef.current) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const pt = getCoords(e);
-
-    if (tool === 'fill') {
-      if (floodFill(pt.x, pt.y, color)) {
-        hasDrawnRef.current = true;
-      }
-      return;
-    }
-
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d', { willReadFrequently: true });
-    if (!canvas || !ctx) return;
-
-    if (tool === 'line' || tool === 'rect' || tool === 'circle') {
-      pushHistoryBeforeEdit();
-      shapeStartRef.current = pt;
-      shapeSnapshotRef.current = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      drawingRef.current = true;
-      hasDrawnRef.current = true;
-      return;
-    }
-
-    pushHistoryBeforeEdit();
-    drawingRef.current = true;
-    hasDrawnRef.current = true;
-    pointsRef.current = [pt];
-    lastMidRef.current = null;
-
-    const strokeWidth = tool === 'eraser' ? size * 1.4 : size;
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, strokeWidth / 2, 0, Math.PI * 2);
-    ctx.fillStyle = tool === 'eraser' ? '#FFFDF7' : color;
-    ctx.fill();
+  const choose = (next: Tool, opens: Tray = 'colours') => {
+    setTool(next);
+    setTray(opens);
   };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!drawingRef.current || disabled || submittedRef.current) return;
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d', { willReadFrequently: true });
-    if (!canvas || !ctx) return;
-    const pt = getCoords(e);
-
-    if (tool === 'line' || tool === 'rect' || tool === 'circle') {
-      if (!shapeStartRef.current || !shapeSnapshotRef.current) return;
-      ctx.putImageData(shapeSnapshotRef.current, 0, 0);
-      drawShape(ctx, tool, shapeStartRef.current, pt, color, size);
-      return;
-    }
-
-    const pts = pointsRef.current;
-    const last = pts[pts.length - 1];
-    if (last && Math.hypot(pt.x - last.x, pt.y - last.y) < 1.2) return;
-
-    pts.push(pt);
-    ctx.strokeStyle = tool === 'eraser' ? '#FFFDF7' : color;
-    ctx.lineWidth = tool === 'eraser' ? size * 1.4 : size;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    if (pts.length === 2) {
-      const prevPt = pts[0];
-      const currPt = pts[1];
-      const mid = midpoint(prevPt, currPt);
-      ctx.beginPath();
-      ctx.moveTo(prevPt.x, prevPt.y);
-      ctx.lineTo(mid.x, mid.y);
-      ctx.stroke();
-      lastMidRef.current = mid;
-      return;
-    }
-
-    if (pts.length >= 3) {
-      const prevPt = pts[pts.length - 3];
-      const currPt = pts[pts.length - 2];
-      const nextPt = pts[pts.length - 1];
-      const mid1 = lastMidRef.current ?? midpoint(prevPt, currPt);
-      const mid2 = midpoint(currPt, nextPt);
-
-      ctx.beginPath();
-      ctx.moveTo(mid1.x, mid1.y);
-      ctx.quadraticCurveTo(currPt.x, currPt.y, mid2.x, mid2.y);
-      ctx.stroke();
-      lastMidRef.current = mid2;
-    }
-  };
-
-  const finishStroke = (e?: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!drawingRef.current) return;
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d', { willReadFrequently: true });
-
-    if (ctx && (tool === 'line' || tool === 'rect' || tool === 'circle')) {
-      if (shapeStartRef.current && shapeSnapshotRef.current && e) {
-        const pt = getCoords(e);
-        ctx.putImageData(shapeSnapshotRef.current, 0, 0);
-        drawShape(ctx, tool, shapeStartRef.current, pt, color, size);
-      }
-      shapeStartRef.current = null;
-      shapeSnapshotRef.current = null;
-      drawingRef.current = false;
-      return;
-    }
-
-    if (ctx && pointsRef.current.length >= 2 && lastMidRef.current) {
-      const lastPt = pointsRef.current[pointsRef.current.length - 1];
-      ctx.strokeStyle = tool === 'eraser' ? '#FFFDF7' : color;
-      ctx.lineWidth = tool === 'eraser' ? size * 1.4 : size;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(lastMidRef.current.x, lastMidRef.current.y);
-      ctx.lineTo(lastPt.x, lastPt.y);
-      ctx.stroke();
-    }
-
-    drawingRef.current = false;
-    pointsRef.current = [];
-    lastMidRef.current = null;
-  };
-
-  const handleUndo = () => {
-    if (disabled || submittedRef.current) return;
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d', { willReadFrequently: true });
-    if (!canvas || !ctx || undoStackRef.current.length === 0) return;
-
-    const currentSnap = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    redoStackRef.current = [...redoStackRef.current.slice(-19), currentSnap];
-    const previousSnap = undoStackRef.current.pop()!;
-    ctx.putImageData(previousSnap, 0, 0);
-    syncHistoryCounts();
-  };
-
-  const handleRedo = () => {
-    if (disabled || submittedRef.current) return;
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d', { willReadFrequently: true });
-    if (!canvas || !ctx || redoStackRef.current.length === 0) return;
-
-    const currentSnap = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    undoStackRef.current = [...undoStackRef.current.slice(-19), currentSnap];
-    const nextSnap = redoStackRef.current.pop()!;
-    ctx.putImageData(nextSnap, 0, 0);
-    syncHistoryCounts();
-  };
-
-  const handleClear = () => {
-    if (disabled || submittedRef.current) return;
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d', { willReadFrequently: true });
-    if (!canvas || !ctx) return;
-    pushHistoryBeforeEdit();
-    ctx.fillStyle = '#FFFDF7';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-  };
-
-  const toolItems: Array<{
-    id: DrawTool;
-    zh: string;
-    en: string;
-    icon: React.ReactNode;
-    activeClass?: string;
-  }> = [
-    {
-      id: 'brush',
-      zh: '画笔',
-      en: 'Brush',
-      icon: <Brush className="h-3.5 w-3.5" />,
-    },
-    {
-      id: 'line',
-      zh: '直线',
-      en: 'Line',
-      icon: <Minus className="h-3.5 w-3.5 -rotate-45" />,
-    },
-    {
-      id: 'rect',
-      zh: '方框',
-      en: 'Rect',
-      icon: <Square className="h-3.5 w-3.5" />,
-    },
-    {
-      id: 'circle',
-      zh: '圆圈',
-      en: 'Circle',
-      icon: <Circle className="h-3.5 w-3.5" />,
-    },
-    {
-      id: 'fill',
-      zh: '油漆桶',
-      en: 'Fill',
-      icon: <PaintBucket className="h-3.5 w-3.5" />,
-    },
-    {
-      id: 'eraser',
-      zh: '橡皮',
-      en: 'Eraser',
-      icon: <Eraser className="h-3.5 w-3.5" />,
-      activeClass: 'bg-pink-500 text-white border-pink-400',
-    },
-  ];
 
   return (
-    <div className="space-y-3">
-      {/* Studio Toolbar */}
-      <div className="space-y-2.5 rounded-2xl border border-white/10 bg-black/35 p-2.5 sm:p-3">
-        {/* Palette & Brush Size */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap gap-1.5">
-            {PALETTE.map((c) => (
+    <div className="flex min-h-0 flex-1 flex-col gap-2 [@media(orientation:landscape)_and_(max-height:520px)]:flex-row">
+      <div className="flex min-h-0 flex-1 items-center justify-center [container-type:size]">
+        <canvas
+          ref={canvas}
+          aria-label={pick(T.canvas)}
+          onPointerDown={(e) => {
+            // One finger draws. A palm or a second finger that joins in is ignored.
+            if (locked || pointer.current !== null || !e.isPrimary || e.button !== 0) return;
+            e.preventDefault();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            pointer.current = e.pointerId;
+            pad.current!.begin(pointOf(e), { tool, colour, size });
+          }}
+          onPointerMove={(e) => {
+            if (e.pointerId !== pointer.current) return;
+            const points = e.nativeEvent.getCoalescedEvents?.() ?? [];
+            for (const p of points.length ? points : [e.nativeEvent]) pad.current!.move(pointOf(p));
+          }}
+          onPointerUp={lift}
+          onPointerCancel={lift}
+          onLostPointerCapture={lift}
+          onContextMenu={(e) => e.preventDefault()}
+          className={`touch-none rounded-xl bg-white shadow-xl select-none ${locked ? 'opacity-60' : 'cursor-crosshair'}`}
+          style={{ width: 'min(100cqw, 133.33cqh)', aspectRatio: '4 / 3', WebkitTouchCallout: 'none' }}
+        />
+      </div>
+
+      <div
+        inert={locked}
+        className={`mx-auto flex w-full max-w-lg shrink-0 flex-col gap-2 [@media(orientation:landscape)_and_(max-height:520px)]:w-68 [@media(orientation:landscape)_and_(max-height:520px)]:justify-center ${locked ? 'opacity-50' : ''}`}
+      >
+        <div className="flex gap-2">
+          <ToolButton label={T.tools.pen} active={tool === 'pen'} onClick={() => choose('pen')}>
+            <PenLine className="h-5 w-5" />
+          </ToolButton>
+          <ToolButton label={T.tools.fill} active={tool === 'fill'} onClick={() => choose('fill')}>
+            <PaintBucket className="h-5 w-5" />
+          </ToolButton>
+          <ToolButton
+            label={T.shapes}
+            active={(SHAPES as readonly string[]).includes(tool)}
+            onClick={() => choose(shape, tray === 'shapes' ? 'colours' : 'shapes')}
+          >
+            {SHAPE_ICONS[shape]}
+          </ToolButton>
+          <ToolButton label={T.tools.eraser} active={tool === 'eraser'} onClick={() => choose('eraser')}>
+            <Eraser className="h-5 w-5" />
+          </ToolButton>
+          <ToolButton label={T.size} active={tray === 'sizes'} onClick={() => setTray(tray === 'sizes' ? 'colours' : 'sizes')}>
+            <Dot size={size} />
+          </ToolButton>
+          <ToolButton
+            label={T.undo}
+            disabled={!history.undo}
+            onClick={() => {
+              pad.current!.undo();
+              changed();
+            }}
+          >
+            <Undo2 className="h-5 w-5" />
+          </ToolButton>
+        </div>
+
+        {/* Always as tall as two rows of colours, so that nothing jumps. */}
+        <div className="grid h-24 grid-cols-6 grid-rows-2 gap-2">
+          {tray === 'colours' &&
+            COLOURS.map((c) => (
               <button
                 key={c}
                 type="button"
-                aria-label={c}
+                aria-label={`${pick(T.colour)} ${COLOURS.indexOf(c) + 1}`}
+                aria-pressed={colour === c}
                 onClick={() => {
-                  setColor(c);
-                  if (tool === 'eraser') setTool('brush');
+                  setColour(c);
+                  if (tool === 'eraser') setTool('pen');
                 }}
-                className={`h-7 w-7 rounded-full border-2 transition-transform ${
-                  color === c && tool !== 'eraser'
-                    ? 'scale-115 border-[#D4AF37] ring-2 ring-[#D4AF37]/40'
-                    : 'border-white/30'
+                className={`rounded-xl border-2 ${
+                  colour === c && tool !== 'eraser' ? 'border-ivory ring-2 ring-gold-bright' : 'border-white/20'
                 }`}
                 style={{ backgroundColor: c }}
               />
             ))}
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            {BRUSH_SIZES.map((s) => (
+          {tray === 'shapes' &&
+            SHAPES.map((s) => (
               <button
                 key={s}
                 type="button"
-                aria-label={`Size ${s}`}
-                onClick={() => setSize(s)}
-                className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
-                  size === s
-                    ? 'border-[#D4AF37] bg-[#D4AF37]/20'
-                    : 'border-white/10 bg-white/5 hover:bg-white/10'
+                aria-pressed={shape === s}
+                onClick={() => {
+                  setShape(s);
+                  choose(s);
+                }}
+                className={`col-span-2 row-span-2 flex flex-col items-center justify-center gap-1 rounded-xl border text-xs ${
+                  shape === s ? 'border-gold-bright bg-gold/20 text-gold-soft' : 'border-white/12 bg-white/5 text-slate-200'
                 }`}
               >
-                <span
-                  className="rounded-full bg-white"
-                  style={{ width: Math.min(20, s), height: Math.min(20, s) }}
-                />
+                {SHAPE_ICONS[s]}
+                {pick(T.tools[s])}
               </button>
             ))}
-          </div>
-        </div>
-
-        {/* Drawing Modes & History */}
-        <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-white/10 pt-2">
-          <div className="flex flex-wrap items-center gap-1">
-            {toolItems.map((item) => {
-              const active = tool === item.id;
-              return (
+          {tray === 'sizes' && (
+            <div className="col-span-6 row-span-2 grid grid-cols-4 gap-2">
+              {SIZES.map((s) => (
                 <button
-                  key={item.id}
+                  key={s}
                   type="button"
-                  title={lang === 'zh' ? item.zh : item.en}
-                  onClick={() => setTool(item.id)}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-bold transition-colors ${
-                    active
-                      ? item.activeClass ?? 'border-[#D4AF37] bg-[#D4AF37] text-[#0B0D13]'
-                      : 'border-white/10 bg-white/10 text-slate-200 hover:bg-white/15'
+                  aria-label={`${pick(T.size)} ${SIZES.indexOf(s) + 1}`}
+                  aria-pressed={size === s}
+                  onClick={() => {
+                    setSize(s);
+                    setTray('colours');
+                  }}
+                  className={`flex items-center justify-center rounded-xl border ${
+                    size === s ? 'border-gold-bright bg-gold/20' : 'border-white/12 bg-white/5'
                   }`}
                 >
-                  {item.icon}
-                  <span>{lang === 'zh' ? item.zh : item.en}</span>
+                  <Dot size={s} />
                 </button>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              title={lang === 'zh' ? '撤销' : 'Undo'}
-              disabled={disabled || historyCounts.undo === 0}
-              onClick={handleUndo}
-              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/10 px-2 py-1.5 text-[11px] font-bold text-slate-200 hover:bg-white/20 disabled:opacity-35"
-            >
-              <Undo2 className="h-3.5 w-3.5" />
-              <span>{lang === 'zh' ? '撤销' : 'Undo'}</span>
-            </button>
-            <button
-              type="button"
-              title={lang === 'zh' ? '重做' : 'Redo'}
-              disabled={disabled || historyCounts.redo === 0}
-              onClick={handleRedo}
-              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/10 px-2 py-1.5 text-[11px] font-bold text-slate-200 hover:bg-white/20 disabled:opacity-35"
-            >
-              <Redo2 className="h-3.5 w-3.5" />
-              <span>{lang === 'zh' ? '重做' : 'Redo'}</span>
-            </button>
-            <button
-              type="button"
-              title={lang === 'zh' ? '清空' : 'Clear'}
-              disabled={disabled}
-              onClick={handleClear}
-              className="inline-flex items-center gap-1 rounded-lg border border-rose-400/20 bg-rose-500/20 px-2 py-1.5 text-[11px] font-bold text-rose-200 hover:bg-rose-500/35 disabled:opacity-35"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{lang === 'zh' ? '清空' : 'Clear'}</span>
-            </button>
-          </div>
+              ))}
+            </div>
+          )}
         </div>
-      </div>
 
-      {/* Touch-locked Canvas */}
-      <div className="mx-auto w-full max-w-[560px] overflow-hidden rounded-2xl border-2 border-[#D4AF37]/40 bg-[#FFFDF7] shadow-xl">
-        <canvas
-          ref={canvasRef}
-          width={800}
-          height={600}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={finishStroke}
-          onPointerCancel={() => finishStroke()}
-          className="block aspect-[4/3] w-full cursor-crosshair touch-none"
-        />
+        {notSent && (
+          <p role="alert" className="text-center text-sm font-semibold text-amber-200">
+            {pick(T.notSent)}
+          </p>
+        )}
+        {askBlank ? (
+          <div className="flex items-center gap-2" role="alert">
+            <p className="min-w-0 flex-1 text-sm font-semibold text-ivory">{pick(T.blankPage)}</p>
+            <button type="button" onClick={() => void submit()} className="btn-ghost h-12 px-3 text-sm">
+              {pick(T.handInBlank)}
+            </button>
+            <button type="button" onClick={() => setAskBlank(false)} className="btn-gold h-12 px-4 text-sm">
+              {pick(T.keepDrawing)}
+            </button>
+          </div>
+        ) : (
+          <div className="flex gap-2">
+            <ToolButton
+              label={T.redo}
+              className="h-12 max-w-14"
+              disabled={!history.redo}
+              onClick={() => {
+                pad.current!.redo();
+                changed();
+              }}
+            >
+              <Redo2 className="h-5 w-5" />
+            </ToolButton>
+            <ToolButton
+              label={T.clear}
+              className="h-12 max-w-14"
+              onClick={() => {
+                pad.current!.clear();
+                changed();
+              }}
+            >
+              <Trash2 className="h-5 w-5" />
+            </ToolButton>
+            <button
+              type="button"
+              onClick={() => (pad.current!.isBlank() ? setAskBlank(true) : void submit())}
+              className="btn-gold h-12 min-w-0 flex-[3] text-base"
+            >
+              {pick(sending ? T.sending : T.handIn)}
+            </button>
+          </div>
+        )}
       </div>
-
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={handleExport}
-        className="min-h-[48px] w-full rounded-xl bg-gradient-to-r from-pink-500 to-amber-400 py-3 text-sm font-black text-slate-950 shadow-lg hover:brightness-105 disabled:opacity-40"
-      >
-        {lang === 'zh' ? '提交我的灵魂大作！' : 'Submit My Masterpiece!'}
-      </button>
     </div>
   );
 };
+
+const Dot: React.FC<{ size: number }> = ({ size }) => (
+  <span
+    className="rounded-full bg-ivory"
+    // As thick as the line will be on a phone screen.
+    style={{ width: `${0.2 + size / 38}rem`, height: `${0.2 + size / 38}rem` }}
+  />
+);

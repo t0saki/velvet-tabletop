@@ -1,588 +1,849 @@
+import type { LocalizedText } from '../../shared/types/common.js';
 import type { PlayerSeat } from '../../shared/types.js';
 import type {
-  LocalizedText,
   PlayingCard,
+  TexasAction,
+  TexasMove,
   TexasOptions,
+  TexasPhase,
+  TexasPlan,
   TexasPlayerPublic,
+  TexasPot,
+  TexasPotResult,
   TexasPrivateState,
   TexasPublicState,
-  TexasSidePot,
-} from '../../shared/gameTypes.js';
+  TexasRanking,
+  TexasStreet,
+  TexasTurn,
+} from '../../shared/types/texas.js';
 import {
   compareEvaluatedHands,
-  createShuffledDeck,
   evaluateTexasHand,
   type EvaluatedHand,
 } from '../../shared/pokerEvaluator.js';
-import type { GameDefinition } from './engine.js';
+import { decideForBot } from '../data/texasBots.js';
+import { nameHand, nameHoleCards, newDeck, winChances } from '../data/texasHands.js';
+import { randomInt } from '../lib/random.js';
+import type { GameDefinition, GameStep, GameStepResult } from './engine.js';
+
+/** Someone who is gone, or slept through a turn, gets this long. */
+const SHORT_TURN_MS = 6_000;
+/** The table sees whose turn it is before an AI move or a planned move happens. */
+const THINK_MS = 900;
+/** After new cards everybody needs a look at the board first. */
+const THINK_NEW_CARDS_MS = 1_700;
+/** Per street, once the betting is over and the hands are face up. */
+const RUNOUT_MS = 2_500;
+const REBUY_MS = 15_000;
+/** Playing until one is left only ends when buying in again stops at some point. */
+const OPEN_ENDED_REBUY_HANDS = 10;
+
+const FIRST_SMALL_BLIND = 10;
+const BLIND_STEPS = [1, 1.5, 2.5, 4, 6];
+
+const STREETS: readonly TexasStreet[] = ['preflop', 'flop', 'turn', 'river'];
+const BOARD_SIZE: Record<TexasStreet, number> = { preflop: 0, flop: 3, turn: 4, river: 5 };
 
 export interface TexasPlayerState {
   playerId: string;
   chips: number;
+  /** Empty for players who are not in this hand. */
   holeCards: PlayingCard[];
-  betThisStreet: number;
-  committedThisHand: number;
+  bet: number;
+  committed: number;
+  /** Chips when the hand was dealt. */
+  chipsAtDeal: number;
+  /** Won or lost in the last finished hand; buying in again does not change it. */
+  handNet?: number;
   folded: boolean;
   allIn: boolean;
-  busted: boolean;
-  rebuyCount: number;
+  acted: boolean;
+  move?: TexasMove;
+  plan: TexasPlan | null;
+  away: boolean;
+  /** Has chosen not to buy in again; may still change their mind. */
+  satOut: boolean;
+  shown: boolean;
+  rebuys: number;
   totalBuyIn: number;
-  lastAction?: LocalizedText;
+  bustedAtHand?: number;
+  handsWon: number;
+  biggestPot: number;
 }
 
 export interface TexasState {
   options: TexasOptions;
-  phase: TexasPublicState['phase'];
+  phase: TexasPhase;
+  street: TexasStreet;
   handNumber: number;
-  seatOrder: string[];
-  dealerCursor: number;
+  finalHand: number | null;
+  players: TexasPlayerState[];
+  dealerIndex: number;
   smallBlindId: string;
   bigBlindId: string;
-  currentSmallBlind: number;
-  currentBigBlind: number;
-  activePlayerId: string | null;
+  smallBlind: number;
+  bigBlind: number;
   deck: PlayingCard[];
   communityCards: PlayingCard[];
-  players: TexasPlayerState[];
   currentBet: number;
-  minRaiseDelta: number;
-  actedThisStreet: string[];
-  showdownResults?: TexasPublicState['showdownResults'];
-  revealedHands?: Record<string, { cards: PlayingCard[]; label: LocalizedText }>;
-  winningFiveByPlayer?: Record<string, PlayingCard[]>;
-  rankings?: TexasPublicState['rankings'];
+  minRaise: number;
+  lastRaiserId: string | null;
+  activePlayerId: string | null;
+  turnStartedAt: number;
+  shortClock: boolean;
+  handsUp: boolean;
+  winChances?: Record<string, number>;
+  results?: TexasPotResult[];
+  handNames?: Record<string, LocalizedText>;
+  readyIds: string[];
+  waitingForIds: string[];
+  rankings?: TexasRanking[];
   phaseDeadline?: number;
 }
 
-export type TexasAction =
-  | { type: 'fold' }
-  | { type: 'check_call' }
-  | { type: 'raise_to'; amount: number }
-  | { type: 'all_in' }
-  | { type: 'reveal_bluff' }
-  | { type: 'settle_session' }
-  | { type: 'next_hand' };
+type Step = GameStep<TexasState>;
 
-function activeNonBustedIndices(players: TexasPlayerState[]): number[] {
-  return players.map((p, i) => (!p.busted ? i : -1)).filter((i) => i >= 0);
-}
+const isDealtIn = (p: TexasPlayerState) => p.holeCards.length === 2;
+const isInHand = (p: TexasPlayerState) => isDealtIn(p) && !p.folded;
+const canBet = (p: TexasPlayerState) => isInHand(p) && !p.allIn;
+const isStreet = (phase: TexasPhase): phase is TexasStreet => phase in BOARD_SIZE;
+const isPresent = (seat: PlayerSeat | undefined) =>
+  Boolean(seat && seat.connected && !seat.isBot && !seat.botTakeover);
 
-function nextIndexWhere(
+const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+const potOf = (players: TexasPlayerState[]) => sum(players.map((p) => p.committed));
+
+/** The next seat clockwise that fits, the starting seat itself last. */
+function nextSeat(
   players: TexasPlayerState[],
-  fromIdx: number,
-  pred: (p: TexasPlayerState) => boolean,
-): number | null {
-  const n = players.length;
-  for (let offset = 1; offset <= n; offset++) {
-    const idx = (fromIdx + offset) % n;
-    if (pred(players[idx])) return idx;
+  from: number,
+  fits: (p: TexasPlayerState) => boolean,
+): number {
+  for (let step = 1; step <= players.length; step++) {
+    const i = (from + step) % players.length;
+    if (fits(players[i])) return i;
   }
-  return null;
+  return -1;
 }
 
-function totalPot(players: TexasPlayerState[]): number {
-  return players.reduce((sum, p) => sum + p.committedThisHand, 0);
+const changePlayer = (
+  state: TexasState,
+  playerId: string,
+  change: Partial<TexasPlayerState>,
+): TexasState => ({
+  ...state,
+  players: state.players.map((p) => (p.playerId === playerId ? { ...p, ...change } : p)),
+});
+
+// ---------------------------------------------------------------- blinds and session
+
+/** Hands between two increases: short sessions grow faster, so that every length comes to a point. */
+const BLINDS_EVERY: Record<number, number> = { 0: 4, 10: 3, 20: 5, 30: 6 };
+const blindsEvery = ({ sessionHands }: TexasOptions) => BLINDS_EVERY[sessionHands] ?? 5;
+
+function blindsAt(handNumber: number, options: TexasOptions) {
+  const level = Math.floor((handNumber - 1) / blindsEvery(options));
+  const step = BLIND_STEPS[level % BLIND_STEPS.length] * 10 ** Math.floor(level / BLIND_STEPS.length);
+  const smallBlind = FIRST_SMALL_BLIND * step;
+  return { smallBlind, bigBlind: smallBlind * 2 };
 }
 
-export function computeSidePots(players: TexasPlayerState[]): TexasSidePot[] {
-  const levels = Array.from(
-    new Set(players.filter((p) => p.committedThisHand > 0).map((p) => p.committedThisHand)),
-  ).sort((a, b) => a - b);
+const optionFinalHand = ({ sessionHands }: TexasOptions) => sessionHands || null;
 
-  const rawPots: TexasSidePot[] = [];
-  let prev = 0;
-  for (const lvl of levels) {
-    let amount = 0;
-    const eligibleIds: string[] = [];
-    for (const p of players) {
-      if (p.committedThisHand > prev) {
-        amount += Math.min(p.committedThisHand, lvl) - prev;
-      }
-      if (!p.folded && p.committedThisHand >= lvl) {
-        eligibleIds.push(p.playerId);
-      }
-    }
-    if (amount > 0 && eligibleIds.length > 0) {
-      const last = rawPots[rawPots.length - 1];
-      if (
-        last &&
-        last.eligibleIds.length === eligibleIds.length &&
-        last.eligibleIds.every((id, i) => id === eligibleIds[i])
-      ) {
-        last.amount += amount;
-      } else {
-        rawPots.push({ amount, eligibleIds });
-      }
-    }
-    prev = lvl;
-  }
-  return rawPots;
+function rebuysAreOpen({ options, phase, handNumber, finalHand }: TexasState): boolean {
+  if (!options.allowRebuy || phase === 'game_over') return false;
+  return finalHand === null ? handNumber <= OPEN_ENDED_REBUY_HANDS : handNumber < finalHand;
 }
 
-function roundToFive(value: number): number {
-  return Math.max(5, Math.round(value / 5) * 5);
-}
+const canRebuy = (state: TexasState, p: TexasPlayerState) =>
+  p.chips === 0 && p.committed === 0 && rebuysAreOpen(state);
 
-export function computeCurrentBlinds(
-  handNumber: number,
-  options: TexasOptions,
-): { smallBlind: number; bigBlind: number } {
-  const every = options.blindIncreaseEveryHands ?? 0;
-  if (every <= 0 || handNumber <= every) {
-    return { smallBlind: options.smallBlind, bigBlind: options.bigBlind };
-  }
-  const level = Math.floor((handNumber - 1) / every);
-  const factor = Math.pow(1.5, level);
-  const smallBlind = roundToFive(options.smallBlind * factor);
-  const bigBlind =
-    options.bigBlind === options.smallBlind * 2
-      ? smallBlind * 2
-      : Math.max(smallBlind, roundToFive(options.bigBlind * factor));
-  return { smallBlind, bigBlind };
-}
-
-function computeRankings(
-  players: TexasPlayerState[],
-): NonNullable<TexasPublicState['rankings']> {
-  return [...players]
-    .map((p) => ({
+function rank(state: TexasState): TexasRanking[] {
+  const openEnded = state.options.sessionHands === 0;
+  /** Compared from left to right, higher is better. */
+  const keys = (p: TexasPlayerState) => {
+    const lasted = p.chips > 0 ? Infinity : (p.bustedAtHand ?? 0);
+    // Out in the same hand: whoever had more to lose is ahead.
+    const lost = p.chips > 0 ? 0 : p.chipsAtDeal;
+    return openEnded ? [lasted, p.chips, lost] : [p.chips - p.totalBuyIn, lasted, lost];
+  };
+  const compare = (a: TexasPlayerState, b: TexasPlayerState) => {
+    const [x, y] = [keys(a), keys(b)];
+    const i = x.findIndex((value, k) => value !== y[k]);
+    return i < 0 ? 0 : y[i] > x[i] ? 1 : -1;
+  };
+  const sorted = [...state.players].sort(compare);
+  const upperHalf = Math.floor(sorted.length / 2);
+  /** A tie shares its points, unless it reaches into the lower half: then nobody did well. */
+  const pointsFor = (place: number, lastTied: number) => {
+    const earned = place === 1 ? lastTied < sorted.length : lastTied <= upperHalf;
+    return earned ? Math.max(0, 4 - place) : 0;
+  };
+  return sorted.map((p) => {
+    const place = sorted.findIndex((other) => compare(other, p) === 0) + 1;
+    const lastTied = sorted.findLastIndex((other) => compare(other, p) === 0) + 1;
+    return {
       playerId: p.playerId,
+      place,
+      points: pointsFor(place, lastTied),
       chips: p.chips,
-      rebuyCount: p.rebuyCount,
-      netProfit: p.chips - p.totalBuyIn,
-    }))
-    .sort((a, b) => {
-      if (b.netProfit !== a.netProfit) return b.netProfit - a.netProfit;
-      return b.chips - a.chips;
-    });
-}
-
-function computeScoreDeltas(
-  rankings: NonNullable<TexasPublicState['rankings']>,
-): Record<string, number> {
-  const deltas: Record<string, number> = {};
-  const rewards = [3, 2, 1];
-  for (let i = 0; i < Math.min(rewards.length, rankings.length); i++) {
-    deltas[rankings[i].playerId] = rewards[i];
-  }
-  return deltas;
-}
-
-function postForcedBet(player: TexasPlayerState, amount: number, label: LocalizedText) {
-  const paid = Math.min(player.chips, amount);
-  player.chips -= paid;
-  player.betThisStreet += paid;
-  player.committedThisHand += paid;
-  if (player.chips === 0) player.allIn = true;
-  player.lastAction = label;
-}
-
-function startNewHand(
-  seatOrder: string[],
-  prevPlayers: TexasPlayerState[],
-  prevDealerCursor: number,
-  handNumber: number,
-  options: TexasOptions,
-  now: number,
-): TexasState {
-  const deck = createShuffledDeck();
-  const players: TexasPlayerState[] = prevPlayers.map((p) => {
-    const didRebuy = p.chips <= 0 && options.allowRebuy;
-    const chips = didRebuy ? options.startingChips : p.chips;
-    return {
-      playerId: p.playerId,
-      chips,
-      holeCards: [],
-      betThisStreet: 0,
-      committedThisHand: 0,
-      folded: chips <= 0,
-      allIn: false,
-      busted: chips <= 0,
-      rebuyCount: p.rebuyCount + (didRebuy ? 1 : 0),
-      totalBuyIn: p.totalBuyIn + (didRebuy ? options.startingChips : 0),
-      lastAction: undefined,
+      net: p.chips - p.totalBuyIn,
+      rebuys: p.rebuys,
+      bustedAtHand: p.chips > 0 ? undefined : p.bustedAtHand,
+      handsWon: p.handsWon,
+      biggestPot: p.biggestPot,
     };
   });
+}
 
-  const { smallBlind, bigBlind } = computeCurrentBlinds(handNumber, options);
-  const liveIndices = activeNonBustedIndices(players);
-  if (liveIndices.length < 2) {
-    return {
-      options,
-      phase: 'game_over',
-      handNumber: handNumber > 1 ? handNumber - 1 : handNumber,
-      seatOrder,
-      dealerCursor: prevDealerCursor,
-      smallBlindId: seatOrder[0],
-      bigBlindId: seatOrder[0],
-      currentSmallBlind: smallBlind,
-      currentBigBlind: bigBlind,
-      activePlayerId: null,
-      deck,
-      communityCards: [],
-      players,
-      currentBet: 0,
-      minRaiseDelta: bigBlind,
-      actedThisStreet: [],
-      rankings: computeRankings(players),
-    };
-  }
+function finish(state: TexasState): Step {
+  const rankings = rank(state);
+  return {
+    state: { ...state, phase: 'game_over', activePlayerId: null, phaseDeadline: undefined, rankings },
+    scoreDeltas: Object.fromEntries(rankings.filter((r) => r.points).map((r) => [r.playerId, r.points])),
+    voiceClip: 'texas_end',
+    sfx: 'victoryFanfare',
+  };
+}
 
-  let dealerIdx = prevDealerCursor;
-  if (handNumber > 1) {
-    dealerIdx =
-      nextIndexWhere(players, prevDealerCursor, (p) => !p.busted) ?? liveIndices[0];
-  } else {
-    dealerIdx = liveIndices[0];
-  }
+// ---------------------------------------------------------------- dealing
 
-  // Deal 2 hole cards to active players
-  for (const idx of liveIndices) {
-    players[idx].holeCards = [deck.pop()!, deck.pop()!];
-  }
+/** Moves chips in front of the player; whoever has none left is all-in. */
+function putIn(p: TexasPlayerState, wanted: number): TexasPlayerState {
+  const paid = Math.min(p.chips, wanted);
+  return {
+    ...p,
+    chips: p.chips - paid,
+    bet: p.bet + paid,
+    committed: p.committed + paid,
+    allIn: p.chips === paid,
+  };
+}
 
-  const isHeadsUp = liveIndices.length === 2;
-  const sbIdx = isHeadsUp
-    ? dealerIdx
-    : nextIndexWhere(players, dealerIdx, (p) => !p.busted)!;
-  const bbIdx = nextIndexWhere(players, sbIdx, (p) => !p.busted)!;
+function dealHand(prev: TexasState, now: number, seats: PlayerSeat[]): Step {
+  // The host can also call the last hand after it was played, while someone decides on a buy-in.
+  const wasLast = prev.finalHand !== null && prev.handNumber >= prev.finalHand;
+  if (wasLast || prev.players.filter((p) => p.chips > 0).length < 2) return finish(prev);
+  const handNumber = prev.handNumber + 1;
+  const { smallBlind, bigBlind } = blindsAt(handNumber, prev.options);
+  const deck = newDeck();
+  const players = prev.players.map((p): TexasPlayerState => ({
+    ...p,
+    holeCards: p.chips > 0 ? [deck.pop()!, deck.pop()!] : [],
+    bet: 0,
+    committed: 0,
+    // Whoever is out keeps the stack they lost: it decides ties between players out in the same hand.
+    chipsAtDeal: p.chips > 0 ? p.chips : p.chipsAtDeal,
+    handNet: undefined,
+    folded: false,
+    allIn: false,
+    acted: false,
+    move: undefined,
+    plan: null,
+    shown: false,
+  }));
 
-  postForcedBet(players[sbIdx], smallBlind, {
-    zh: `小盲 ¥${smallBlind}`,
-    en: `SB ${smallBlind}`,
-  });
-  postForcedBet(players[bbIdx], bigBlind, {
-    zh: `大盲 ¥${bigBlind}`,
-    en: `BB ${bigBlind}`,
-  });
-
-  const currentBet = Math.max(players[sbIdx].betThisStreet, players[bbIdx].betThisStreet);
-  const firstActorIdx = nextIndexWhere(players, bbIdx, (p) => !p.folded && !p.allIn);
+  const dealer = nextSeat(players, prev.dealerIndex, isDealtIn);
+  const headsUp = players.filter(isDealtIn).length === 2;
+  const small = headsUp ? dealer : nextSeat(players, dealer, isDealtIn);
+  const big = nextSeat(players, small, isDealtIn);
+  const post = (i: number, kind: TexasMove['kind'], blind: number) => {
+    const paid = putIn(players[i], blind);
+    players[i] = { ...paid, move: { kind, amount: paid.bet } };
+  };
+  post(small, 'small_blind', smallBlind);
+  post(big, 'big_blind', bigBlind);
 
   const state: TexasState = {
-    options,
+    ...prev,
     phase: 'preflop',
+    street: 'preflop',
     handNumber,
-    seatOrder,
-    dealerCursor: dealerIdx,
-    smallBlindId: players[sbIdx].playerId,
-    bigBlindId: players[bbIdx].playerId,
-    currentSmallBlind: smallBlind,
-    currentBigBlind: bigBlind,
-    activePlayerId: firstActorIdx !== null ? players[firstActorIdx].playerId : null,
+    players,
+    dealerIndex: dealer,
+    smallBlindId: players[small].playerId,
+    bigBlindId: players[big].playerId,
+    smallBlind,
+    bigBlind,
     deck,
     communityCards: [],
-    players,
-    currentBet,
-    minRaiseDelta: bigBlind,
-    actedThisStreet: [],
-    phaseDeadline: now + options.turnSeconds * 1000,
+    // Calling costs the full blind even when the big blind is too short to post it.
+    currentBet: bigBlind,
+    minRaise: bigBlind,
+    lastRaiserId: null,
+    activePlayerId: null,
+    handsUp: false,
+    winChances: undefined,
+    results: undefined,
+    handNames: undefined,
+    readyIds: [],
+    waitingForIds: [],
   };
-
-  if (!state.activePlayerId) {
-    return advanceStreetOrShowdown(state, now);
-  }
-  return state;
+  const isLast = handNumber === state.finalHand;
+  const blindsWentUp = handNumber > 1 && bigBlind > prev.bigBlind;
+  return {
+    voiceClip: isLast ? 'texas_last_hand' : blindsWentUp ? 'texas_blinds_up' : 'new_hand',
+    sfx: 'cardSlide',
+    state: continueBetting(state, big, now, seats).state,
+  };
 }
 
-function resolveShowdown(state: TexasState, now: number): TexasState {
-  const players = state.players.map((p) => ({ ...p }));
-  const contenders = players.filter((p) => !p.folded);
+// ---------------------------------------------------------------- betting
 
-  const deck = [...state.deck];
-  const community = [...state.communityCards];
+/** What a player has to match: with only all-in opponents left, their real bets count. */
+function priceFor({ players, currentBet }: TexasState, player: TexasPlayerState): number {
+  const others = players.filter((p) => p !== player && isInHand(p));
+  return others.some(canBet) ? currentBet : Math.max(0, ...others.map((p) => p.bet));
+}
 
-  // Single survivor (everyone else folded)
-  if (contenders.length === 1) {
-    const winner = contenders[0];
-    const potAmount = totalPot(players);
-    winner.chips += potAmount;
-    return {
-      ...state,
-      phase: 'showdown',
-      deck,
-      communityCards: community,
-      players,
-      activePlayerId: null,
-      showdownResults: [
-        {
-          potIndex: 0,
-          amount: potAmount,
-          winnerIds: [winner.playerId],
-          handLabel: { zh: '对手全数弃牌胜出', en: 'Won Uncontested' },
-        },
-      ],
-      revealedHands: {},
-      winningFiveByPlayer: {},
-      phaseDeadline: now + 6500,
-    };
-  }
+function turnOf(state: TexasState, player: TexasPlayerState): TexasTurn {
+  const toCall = Math.max(0, priceFor(state, player) - player.bet);
+  const maxRaiseTo = player.bet + player.chips;
+  const minRaiseTo = Math.min(maxRaiseTo, state.currentBet + state.minRaise);
+  // After a short all-in, whoever has already acted may only call or fold.
+  const reopened = !player.acted || state.currentBet - player.bet >= state.minRaise;
+  const someoneCanAnswer = state.players.some((p) => p !== player && canBet(p));
+  return {
+    toCall,
+    canRaise: reopened && someoneCanAnswer && maxRaiseTo > state.currentBet,
+    minRaiseTo,
+    maxRaiseTo,
+  };
+}
 
-  // Deal remaining community cards if all-in early
-  while (community.length < 5 && deck.length > 0) {
-    community.push(deck.pop()!);
-  }
+const mustAct = (state: TexasState) => (p: TexasPlayerState) =>
+  canBet(p) && (!p.acted || p.bet < priceFor(state, p));
 
-  const evaluations = new Map<string, EvaluatedHand>();
-  const revealedHands: Record<string, { cards: PlayingCard[]; label: LocalizedText }> = {};
-  for (const p of contenders) {
-    const ev = evaluateTexasHand([...p.holeCards, ...community]);
-    evaluations.set(p.playerId, ev);
-    revealedHands[p.playerId] = {
-      cards: p.holeCards,
-      label: { zh: ev.labelZh, en: ev.labelEn },
-    };
-  }
+/** Nobody is left who could win or lose more by betting. */
+function nothingToDecide(state: TexasState): boolean {
+  const able = state.players.filter(canBet);
+  return able.length === 0 || (able.length === 1 && able[0].bet >= priceFor(state, able[0]));
+}
 
-  const pots = computeSidePots(players);
-  const showdownResults: NonNullable<TexasPublicState['showdownResults']> = [];
-  const winningFiveByPlayer: Record<string, PlayingCard[]> = {};
+function clockFor(state: TexasState, player: TexasPlayerState, seat: PlayerSeat | undefined) {
+  const gone = Boolean(seat && !seat.connected && !seat.isBot && !seat.botTakeover);
+  const shortClock = player.away || gone;
+  return { shortClock, ms: shortClock ? SHORT_TURN_MS : state.options.turnSeconds * 1_000 };
+}
 
-  pots.forEach((pot, potIndex) => {
-    if (pot.eligibleIds.length === 1) {
-      // Uncalled bet returned directly
-      const onlyPlayer = players.find((p) => p.playerId === pot.eligibleIds[0]);
-      if (onlyPlayer) onlyPlayer.chips += pot.amount;
-      return;
-    }
+function giveTurn(state: TexasState, index: number, now: number, seats: PlayerSeat[]): TexasState {
+  const player = state.players[index];
+  const { shortClock, ms } = clockFor(state, player, seats.find((s) => s.id === player.playerId));
+  return {
+    ...state,
+    activePlayerId: player.playerId,
+    turnStartedAt: now,
+    shortClock,
+    phaseDeadline: now + ms,
+  };
+}
 
-    let bestIds: string[] = [];
-    let bestEval: EvaluatedHand | null = null;
-    for (const pid of pot.eligibleIds) {
-      const ev = evaluations.get(pid)!;
-      if (!bestEval) {
-        bestEval = ev;
-        bestIds = [pid];
-      } else {
-        const cmp = compareEvaluatedHands(ev, bestEval);
-        if (cmp > 0) {
-          bestEval = ev;
-          bestIds = [pid];
-        } else if (cmp === 0) {
-          bestIds.push(pid);
+/** Give back what nobody matched, so it is never at stake and never part of "the pot". */
+function returnUncalled(players: TexasPlayerState[]): TexasPlayerState[] {
+  const top = Math.max(...players.map((p) => p.committed));
+  const leaders = players.filter((p) => p.committed === top);
+  const second = Math.max(...players.map((p) => (p.committed === top ? 0 : p.committed)));
+  if (leaders.length !== 1) return players;
+  const back = top - second;
+  return players.map((p) =>
+    p === leaders[0]
+      ? {
+          ...p,
+          chips: p.chips + back,
+          committed: second,
+          bet: p.bet - back,
+          allIn: false,
+          move: p.allIn ? { kind: 'all_in', amount: p.bet - back } : p.move,
         }
-      }
-    }
+      : p,
+  );
+}
 
-    const share = Math.floor(pot.amount / bestIds.length);
-    let remainder = pot.amount % bestIds.length;
-    // Order winners clockwise from left of dealer for odd chips
-    const orderedWinners = [...bestIds].sort((a, b) => {
-      const ia = players.findIndex((p) => p.playerId === a);
-      const ib = players.findIndex((p) => p.playerId === b);
-      const da = (ia - state.dealerCursor - 1 + players.length) % players.length;
-      const db = (ib - state.dealerCursor - 1 + players.length) % players.length;
-      return da - db;
+function continueBetting(state: TexasState, from: number, now: number, seats: PlayerSeat[]): Step {
+  if (state.players.filter(isInHand).length === 1) return award(state, now, seats);
+  if (!nothingToDecide(state)) {
+    const next = nextSeat(state.players, from, mustAct(state));
+    if (next >= 0) return { state: giveTurn(state, next, now, seats) };
+  }
+  return closeStreet(state, now, seats);
+}
+
+function closeStreet(state: TexasState, now: number, seats: PlayerSeat[]): Step {
+  const closed = { ...state, players: returnUncalled(state.players), activePlayerId: null };
+  const bettingIsOver = state.street === 'river' || closed.players.filter(canBet).length < 2;
+  if (!bettingIsOver) return nextStreet(closed, now, seats);
+  return {
+    state: turnHandsUp(closed, now),
+    voiceClip: state.street === 'river' ? 'showdown' : 'texas_runout',
+    sfx: 'revealDrum',
+  };
+}
+
+function chancesOf(hands: TexasPlayerState[], board: PlayingCard[]): Record<string, number> {
+  const chances = winChances(
+    hands.map((p) => p.holeCards),
+    board,
+  );
+  return Object.fromEntries(hands.map((p, i) => [p.playerId, chances[i]]));
+}
+
+function turnHandsUp(state: TexasState, now: number): TexasState {
+  const hands = state.players.filter(isInHand);
+  const extra = state.handsUp ? 0 : hands.length * 400;
+  return {
+    ...state,
+    activePlayerId: null,
+    handsUp: true,
+    // On the river the odds would give away the result before anyone has compared the hands.
+    winChances: state.street === 'river' ? undefined : chancesOf(hands, state.communityCards),
+    phaseDeadline: now + RUNOUT_MS + extra,
+  };
+}
+
+function nextStreet(state: TexasState, now: number, seats: PlayerSeat[]): Step {
+  const street = STREETS[STREETS.indexOf(state.street) + 1];
+  const deck = [...state.deck];
+  const communityCards = [...state.communityCards];
+  while (communityCards.length < BOARD_SIZE[street]) communityCards.push(deck.pop()!);
+  const dealt: TexasState = {
+    ...state,
+    phase: street,
+    street,
+    deck,
+    communityCards,
+    currentBet: 0,
+    minRaise: state.bigBlind,
+    players: state.players.map((p) => ({
+      ...p,
+      bet: 0,
+      acted: false,
+      // A plan was meant for the cards people could see then.
+      plan: null,
+    })),
+  };
+  if (state.handsUp) {
+    return {
+      state: turnHandsUp(dealt, now),
+      // The recorded flop line asks people to act, and here nobody can.
+      voiceClip: street === 'flop' ? undefined : street,
+      sfx: 'cardFlip',
+    };
+  }
+  const first = nextSeat(dealt.players, dealt.dealerIndex, canBet);
+  return { state: giveTurn(dealt, first, now, seats), voiceClip: street, sfx: 'cardSlide' };
+}
+
+function bet(
+  state: TexasState,
+  player: TexasPlayerState,
+  target: number,
+  kind: TexasMove['kind'],
+): TexasState {
+  const paid = putIn(player, target - player.bet);
+  const raisedBy = target - state.currentBet;
+  const next = changePlayer(state, player.playerId, {
+    ...paid,
+    move: { kind: paid.allIn ? 'all_in' : kind, amount: paid.bet },
+  });
+  if (raisedBy <= 0) return next;
+  return {
+    ...next,
+    currentBet: target,
+    minRaise: Math.max(state.minRaise, raisedBy),
+    lastRaiserId: player.playerId,
+  };
+}
+
+// ---------------------------------------------------------------- showdown
+
+/**
+ * Main pot first. Pots only split where someone still in the hand is all-in, and chips of folded
+ * players that no remaining player reached stay with the pot below, so nothing is ever lost.
+ */
+function splitPots(players: TexasPlayerState[]): TexasPot[] {
+  const allIns = players.filter((p) => isInHand(p) && p.allIn).map((p) => p.committed);
+  const pots: TexasPot[] = [];
+  let floor = 0;
+  for (const level of [...new Set(allIns), Infinity].sort((a, b) => a - b)) {
+    const amount = sum(players.map((p) => Math.max(0, Math.min(p.committed, level) - floor)));
+    const eligibleIds = players
+      .filter((p) => isInHand(p) && (!p.allIn || p.committed >= level))
+      .map((p) => p.playerId);
+    if (eligibleIds.length > 0 && amount > 0) pots.push({ amount, eligibleIds });
+    else if (pots.length > 0) pots[pots.length - 1].amount += amount;
+    floor = level;
+  }
+  return pots;
+}
+
+function award(before: TexasState, now: number, seats: PlayerSeat[]): Step {
+  const players = returnUncalled(before.players).map((p) => ({ ...p }));
+  const state = { ...before, players };
+  const contenders = players.filter(isInHand);
+  const contested = contenders.length > 1;
+  const hands = new Map<string, EvaluatedHand>(
+    contested
+      ? contenders.map((p) => [p.playerId, evaluateTexasHand([...p.holeCards, ...state.communityCards])])
+      : [],
+  );
+
+  const clockwise = (id: string) =>
+    (players.findIndex((p) => p.playerId === id) - state.dealerIndex - 1 + players.length) % players.length;
+  const paid = splitPots(players).map(({ amount, eligibleIds }): TexasPotResult => {
+    const best = eligibleIds.reduce((a, b) =>
+      contested && compareEvaluatedHands(hands.get(b)!, hands.get(a)!) > 0 ? b : a,
+    );
+    const bestHand = hands.get(best);
+    const winnerIds = eligibleIds
+      .filter((id) => !bestHand || compareEvaluatedHands(hands.get(id)!, bestHand) === 0)
+      .sort((a, b) => clockwise(a) - clockwise(b));
+    // Odd chips go one by one from the dealer's left.
+    winnerIds.forEach((id, i) => {
+      const share = Math.floor(amount / winnerIds.length) + (i < amount % winnerIds.length ? 1 : 0);
+      players.find((p) => p.playerId === id)!.chips += share;
     });
-
-    for (const wid of orderedWinners) {
-      const wp = players.find((p) => p.playerId === wid)!;
-      wp.chips += share + (remainder > 0 ? 1 : 0);
-      if (remainder > 0) remainder--;
-      const wEval = evaluations.get(wid);
-      if (wEval) {
-        winningFiveByPlayer[wid] = wEval.bestFive;
-      }
-    }
-
-    showdownResults.push({
-      potIndex,
-      amount: pot.amount,
-      winnerIds: orderedWinners,
-      handLabel: {
-        zh: bestEval?.labelZh ?? '',
-        en: bestEval?.labelEn ?? '',
-      },
-      winningFiveCards: bestEval?.bestFive,
-    });
+    return { amount, winnerIds, bestFive: bestHand?.bestFive };
   });
 
-  return {
+  const winners = new Set(paid.flatMap((r) => r.winnerIds));
+  const all = [...hands.values()];
+  const winning = [...hands].filter(([id]) => winners.has(id)).map(([, hand]) => hand);
+  const handNames = Object.fromEntries(
+    [...hands].map(([id, hand]) => [id, nameHand(hand, winners.has(id) ? all : winning)]),
+  );
+  const results = paid.map((r) => ({ ...r, handName: handNames[r.winnerIds[0]] }));
+  for (const p of players) {
+    if (isDealtIn(p)) p.handNet = p.chips - p.chipsAtDeal;
+    p.committed = 0;
+    p.bet = 0;
+    if (winners.has(p.playerId)) {
+      p.handsWon += 1;
+      const won = sum(results.filter((r) => r.winnerIds.includes(p.playerId)).map((r) => r.amount));
+      p.biggestPot = Math.max(p.biggestPot, won);
+    }
+    if (isDealtIn(p) && p.chips === 0) {
+      p.bustedAtHand = state.handNumber;
+      p.satOut = false;
+    }
+  }
+
+  const ms = contested ? 7_000 + (contenders.length - 2) * 1_000 + (results.length - 1) * 2_000 : 5_000;
+  const shown: TexasState = {
     ...state,
     phase: 'showdown',
-    deck,
-    communityCards: community,
-    players,
     activePlayerId: null,
-    showdownResults,
-    revealedHands,
-    winningFiveByPlayer,
-    phaseDeadline: now + 7000,
+    handsUp: contested,
+    winChances: undefined,
+    results,
+    handNames,
+    readyIds: [],
+    phaseDeadline: now + Math.min(ms, 16_000),
   };
-}
-
-function advanceStreetOrShowdown(state: TexasState, now: number): TexasState {
-  const contenders = state.players.filter((p) => !p.folded);
-  if (contenders.length <= 1) {
-    return resolveShowdown(state, now);
-  }
-
-  const players = state.players.map((p) => ({
-    ...p,
-    betThisStreet: 0,
-    lastAction: p.folded || p.allIn ? p.lastAction : undefined,
-  }));
-  const deck = [...state.deck];
-  const community = [...state.communityCards];
-
-  let nextPhase: TexasPublicState['phase'];
-  if (state.phase === 'preflop') {
-    nextPhase = 'flop';
-    community.push(deck.pop()!, deck.pop()!, deck.pop()!);
-  } else if (state.phase === 'flop') {
-    nextPhase = 'turn';
-    community.push(deck.pop()!);
-  } else if (state.phase === 'turn') {
-    nextPhase = 'river';
-    community.push(deck.pop()!);
-  } else {
-    return resolveShowdown({ ...state, players, deck, communityCards: community }, now);
-  }
-
-  const canActCount = players.filter((p) => !p.folded && !p.allIn).length;
-  const firstIdx =
-    canActCount >= 2
-      ? nextIndexWhere(players, state.dealerCursor, (p) => !p.folded && !p.allIn)
-      : null;
-
   return {
-    ...state,
-    phase: nextPhase,
-    deck,
-    communityCards: community,
-    players,
-    currentBet: 0,
-    minRaiseDelta: state.currentBigBlind,
-    actedThisStreet: [],
-    activePlayerId: firstIdx !== null ? players[firstIdx].playerId : null,
-    phaseDeadline: firstIdx !== null ? now + state.options.turnSeconds * 1000 : now + 1500,
+    state: { ...shown, waitingForIds: waitingFor(shown, seats) },
+    sfx: 'cashRegister',
   };
 }
 
-function afterPlayerAction(
+// ---------------------------------------------------------------- between hands
+
+const isUndecided = (state: TexasState) => (p: TexasPlayerState) => canRebuy(state, p) && !p.satOut;
+
+/** The people who are asked before the next hand: everyone here who is still in the game. */
+function waitingFor(state: TexasState, seats: PlayerSeat[]): string[] {
+  const undecided = isUndecided(state);
+  return state.players
+    .filter((p) => undecided(p) || (state.phase === 'showdown' && p.chips > 0))
+    .filter((p) => !p.away && isPresent(seats.find((s) => s.id === p.playerId)))
+    .map((p) => p.playerId);
+}
+
+function everyoneIsReady(state: TexasState, seats: PlayerSeat[]): boolean {
+  if (state.phase === 'rebuy') return !state.players.some(isUndecided(state));
+  if (state.phase !== 'showdown') return false;
+  const asked = waitingFor(state, seats);
+  return asked.length > 0 && asked.every((id) => state.readyIds.includes(id));
+}
+
+/** After an answer: go on if it was the last one the table was waiting for. */
+function goOnWhenReady(state: TexasState, now: number, seats: PlayerSeat[]): Step {
+  if (everyoneIsReady(state, seats)) return afterShowdown(state, now, seats);
+  const asked = state.phase === 'showdown' || state.phase === 'rebuy';
+  return { state: asked ? { ...state, waitingForIds: waitingFor(state, seats) } : state };
+}
+
+function afterShowdown(state: TexasState, now: number, seats: PlayerSeat[]): Step {
+  const asking: TexasState = { ...state, phase: 'rebuy', phaseDeadline: now + REBUY_MS };
+  const waitingForIds = waitingFor(asking, seats);
+  const settled = leaveOut(asking, waitingForIds);
+  return waitingForIds.length === 0 ? dealHand(settled, now, seats) : { state: { ...settled, waitingForIds } };
+}
+
+/** No answer means no: nobody buys in without saying so, and they can still come back later. */
+const leaveOut = (state: TexasState, except: string[]): TexasState => ({
+  ...state,
+  players: state.players.map((p) =>
+    isUndecided(state)(p) && !except.includes(p.playerId) ? { ...p, satOut: true } : p,
+  ),
+});
+
+const markReady = (state: TexasState, playerId: string): TexasState =>
+  state.phase !== 'showdown' || state.readyIds.includes(playerId)
+    ? state
+    : { ...state, readyIds: [...state.readyIds, playerId] };
+
+// ---------------------------------------------------------------- actions
+
+const say = (zh: string, en: string): LocalizedText => ({ zh, en });
+
+const REFUSED = {
+  unknown: say('你不在这一局里', 'You are not in this match'),
+  over: say('牌局已经结束', 'This session is over'),
+  stale: say('牌桌已经往前走了，再看一眼', 'The table has moved on. Take another look.'),
+  notYourTurn: say('还没轮到你', 'It is not your turn'),
+  freeCheck: say('过牌不用花钱，不必弃牌', 'Checking is free, no need to fold'),
+  mustPay: say('有人下注了，要跟注才能留下', 'There is a bet. Call it to stay in.'),
+  nothingToCall: say('没有注要跟，过牌就行', 'There is nothing to call. You can check.'),
+  noRaise: say('现在只能跟注或弃牌', 'You can only call or fold now'),
+  amount: say('这个金额不能下', 'That amount is not possible'),
+  showdownOnly: say('这一手结束后才能亮牌', 'You can show your cards when the hand is over'),
+  noCards: say('你没有牌可以亮', 'You have no cards to show'),
+  noPlan: say('现在不用提前选', 'There is nothing to plan ahead now'),
+  noRebuy: say('现在不能买入', 'You cannot buy in now'),
+  hostOnly: say('只有房主可以决定', 'Only the host can decide that'),
+  lastAlready: say('这已经是最后一手了', 'This is already the last hand'),
+  move: say('没有这个动作', 'That move does not exist'),
+};
+
+function applyBettingMove(
   state: TexasState,
-  actorIdx: number,
+  player: TexasPlayerState,
+  action: Record<string, unknown>,
   now: number,
-): { state: TexasState; voiceClip?: string; sfx?: string } {
-  const contenders = state.players.filter((p) => !p.folded);
-  if (contenders.length === 1) {
-    return { state: resolveShowdown(state, now), voiceClip: 'showdown', sfx: 'chipClink' };
-  }
+  seats: PlayerSeat[],
+  timedOut = false,
+): GameStepResult<TexasState> {
+  const refuse = (error: LocalizedText) => ({ state, error });
+  if (action.hand !== state.handNumber || action.street !== state.phase) return refuse(REFUSED.stale);
+  if (state.activePlayerId !== player.playerId) return refuse(REFUSED.notYourTurn);
+  const turn = turnOf(state, player);
 
-  const actedSet = new Set(state.actedThisStreet);
-  const everyoneMatchedAndActed = state.players.every((p) => {
-    if (p.folded || p.allIn || p.busted) return true;
-    return actedSet.has(p.playerId) && p.betThisStreet === state.currentBet;
+  let next: TexasState;
+  switch (action.type) {
+    case 'fold':
+      if (turn.toCall === 0) return refuse(REFUSED.freeCheck);
+      next = changePlayer(state, player.playerId, { folded: true, move: { kind: 'fold' } });
+      break;
+    case 'check':
+      if (turn.toCall > 0) return refuse(REFUSED.mustPay);
+      next = changePlayer(state, player.playerId, { move: { kind: 'check' } });
+      break;
+    case 'call':
+      if (turn.toCall === 0) return refuse(REFUSED.nothingToCall);
+      next = bet(state, player, player.bet + Math.min(turn.toCall, player.chips), 'call');
+      break;
+    case 'all_in':
+      if (turn.canRaise) next = bet(state, player, turn.maxRaiseTo, 'all_in');
+      else if (turn.toCall >= player.chips) next = bet(state, player, turn.maxRaiseTo, 'call');
+      else return refuse(REFUSED.noRaise);
+      break;
+    default: {
+      const { amount } = action;
+      if (!turn.canRaise) return refuse(REFUSED.noRaise);
+      if (typeof amount !== 'number' || !Number.isInteger(amount)) return refuse(REFUSED.amount);
+      if (amount < turn.minRaiseTo || amount > turn.maxRaiseTo) return refuse(REFUSED.amount);
+      next = bet(state, player, amount, state.currentBet > 0 ? 'raise' : 'bet');
+    }
+  }
+  const index = state.players.indexOf(player);
+  const { move, allIn } = next.players[index];
+  next = changePlayer(next, player.playerId, {
+    acted: true,
+    plan: null,
+    move: timedOut ? { ...move!, timedOut } : move,
   });
-
-  if (everyoneMatchedAndActed) {
-    const prevPhase = state.phase;
-    const next = advanceStreetOrShowdown(state, now);
-    const voiceMap: Record<string, string> = {
-      flop: 'flop',
-      turn: 'turn',
-      river: 'river',
-      showdown: 'showdown',
-    };
-    return {
-      state: next,
-      voiceClip: next.phase !== prevPhase ? voiceMap[next.phase] : undefined,
-      sfx: next.phase === 'showdown' ? 'revealDrum' : 'cardSlide',
-    };
-  }
-
-  const nextIdx = nextIndexWhere(
-    state.players,
-    actorIdx,
-    (p) => !p.folded && !p.allIn && !p.busted,
-  );
-  if (nextIdx === null) {
-    const next = advanceStreetOrShowdown(state, now);
-    return { state: next, sfx: 'cardSlide' };
-  }
-
+  const step = continueBetting(next, index, now, seats);
+  const sound = move!.kind === 'fold' ? 'cardSlide' : move!.kind === 'check' ? 'tick' : 'chipClink';
   return {
-    state: {
-      ...state,
-      activePlayerId: state.players[nextIdx].playerId,
-      phaseDeadline: now + state.options.turnSeconds * 1000,
-    },
-    sfx: 'chipClink',
+    ...step,
+    sfx: step.sfx ?? sound,
+    voiceClip: step.voiceClip ?? (allIn ? 'all_in' : undefined),
   };
 }
 
-function hasFlushDraw(holeCards: PlayingCard[], communityCards: PlayingCard[]): boolean {
-  const allCards = [...holeCards, ...communityCards];
-  const suitCounts = new Map<PlayingCard['suit'], number>();
-  for (const c of allCards) {
-    suitCounts.set(c.suit, (suitCounts.get(c.suit) ?? 0) + 1);
-  }
-  return holeCards.some((hc) => (suitCounts.get(hc.suit) ?? 0) >= 4);
+function applyPlan(
+  state: TexasState,
+  player: TexasPlayerState,
+  { plan, hand, street }: Record<string, unknown>,
+): GameStepResult<TexasState> {
+  // The turn may arrive while the finger is on its way: then the tap simply does nothing.
+  if (state.activePlayerId === player.playerId) return { state };
+  if (plan !== null && plan !== 'check_fold' && plan !== 'call_any') return { state, error: REFUSED.move };
+  if (hand !== state.handNumber || street !== state.phase) return { state, error: REFUSED.stale };
+  if (!canPlan(state, player)) return { state, error: REFUSED.noPlan };
+  return { state: changePlayer(state, player.playerId, { plan }) };
 }
 
-function hasStraightDraw(holeCards: PlayingCard[], communityCards: PlayingCard[]): boolean {
-  const allCards = [...holeCards, ...communityCards];
-  const rankSet = new Set(allCards.map((c) => c.rank));
-  const holeRanks = new Set(holeCards.map((c) => c.rank));
-  const windows: number[][] = [[14, 2, 3, 4, 5]];
-  for (let low = 2; low <= 10; low++) {
-    windows.push([low, low + 1, low + 2, low + 3, low + 4]);
-  }
-  return windows.some((win) => {
-    let hits = 0;
-    let usesHole = false;
-    for (const r of win) {
-      if (rankSet.has(r)) {
-        hits++;
-        if (holeRanks.has(r)) usesHole = true;
-      }
+const canPlan = (state: TexasState, p: TexasPlayerState) =>
+  isStreet(state.phase) && !state.handsUp && canBet(p) && state.activePlayerId !== p.playerId;
+
+const canShow = (state: TexasState, p: TexasPlayerState) =>
+  state.phase === 'showdown' && isDealtIn(p) && !p.shown && !(state.handsUp && isInHand(p));
+
+function applyByType(
+  state: TexasState,
+  player: TexasPlayerState,
+  action: Record<string, unknown>,
+  now: number,
+  seats: PlayerSeat[],
+): GameStepResult<TexasState> {
+  const id = player.playerId;
+  const refuse = (error: LocalizedText) => ({ state, error });
+  switch (action.type) {
+    case 'fold':
+    case 'check':
+    case 'call':
+    case 'all_in':
+    case 'raise_to':
+      return applyBettingMove(state, player, action, now, seats);
+    case 'plan':
+      return applyPlan(state, player, action);
+    case 'show_cards':
+      if (action.hand !== state.handNumber) return refuse(REFUSED.stale);
+      if (state.phase !== 'showdown') return refuse(REFUSED.showdownOnly);
+      if (!isDealtIn(player)) return refuse(REFUSED.noCards);
+      if (!canShow(state, player)) return { state };
+      return { state: changePlayer(state, id, { shown: true }), sfx: 'cardFlip' };
+    case 'ready':
+      // Someone else may have moved the table on already.
+      if (state.phase !== 'showdown' || action.hand !== state.handNumber) return { state };
+      return goOnWhenReady(markReady(state, id), now, seats);
+    case 'rebuy': {
+      if (!canRebuy(state, player)) return refuse(REFUSED.noRebuy);
+      const bought = changePlayer(state, id, {
+        chips: state.options.startingChips,
+        totalBuyIn: player.totalBuyIn + state.options.startingChips,
+        rebuys: player.rebuys + 1,
+        satOut: false,
+        bustedAtHand: undefined,
+      });
+      return { sfx: 'chipClink', ...goOnWhenReady(markReady(bought, id), now, seats) };
     }
-    return hits >= 4 && usesHole;
-  });
+    case 'sit_out':
+      if (!isUndecided(state)(player)) return { state };
+      return goOnWhenReady(markReady(changePlayer(state, id, { satOut: true }), id), now, seats);
+    case 'back':
+      return { state };
+    case 'last_hand': {
+      if (!seats.find((s) => s.id === id)?.isHost) return refuse(REFUSED.hostOnly);
+      if (typeof action.on !== 'boolean') return refuse(REFUSED.move);
+      const planned = optionFinalHand(state.options);
+      if (planned === state.handNumber) return refuse(REFUSED.lastAlready);
+      return { state: { ...state, finalHand: action.on ? state.handNumber : planned } };
+    }
+    default:
+      return refuse(REFUSED.move);
+  }
 }
 
-function evaluateBotStrength(holeCards: PlayingCard[], communityCards: PlayingCard[]): number {
-  if (holeCards.length !== 2) return 0.25;
-  const hi = Math.max(holeCards[0].rank, holeCards[1].rank);
-  const lo = Math.min(holeCards[0].rank, holeCards[1].rank);
-  const isPocketPair = hi === lo;
-  const isSuited = holeCards[0].suit === holeCards[1].suit;
-  const gap = hi - lo;
-  const isConnected = (gap > 0 && gap <= 2) || (hi === 14 && lo <= 3);
+/** Anything a player does proves they are here again and gives them their full turn back. */
+function welcomeBack(state: TexasState, playerId: string, now: number): TexasState {
+  const player = state.players.find((p) => p.playerId === playerId);
+  if (!player?.away) return state;
+  const here = changePlayer(state, playerId, { away: false });
+  if (state.activePlayerId !== playerId) return here;
+  return { ...here, shortClock: false, turnStartedAt: now, phaseDeadline: now + state.options.turnSeconds * 1_000 };
+}
 
-  if (communityCards.length === 0) {
-    let preflop = isPocketPair
-      ? 0.74 + (hi / 14) * 0.24
-      : 0.22 + (hi - 2) * 0.021 + (lo - 2) * 0.014;
-    if (!isPocketPair && isSuited) preflop += 0.08;
-    if (!isPocketPair && isConnected) preflop += gap === 1 ? 0.07 : 0.04;
-    return Math.min(0.99, preflop);
-  }
+// ---------------------------------------------------------------- the clock
 
-  const ev = evaluateTexasHand([...holeCards, ...communityCards]);
-  const maxBoardRank = Math.max(...communityCards.map((c) => c.rank));
-  let postflop = 0.22;
-  if (ev.category === 0) {
-    postflop = 0.22 + (hi >= 13 ? 0.08 : 0);
-  } else if (ev.category === 1) {
-    postflop = ev.tiebreakers[0] >= maxBoardRank ? 0.62 : 0.46;
-  } else if (ev.category === 2) {
-    postflop = 0.73;
-  } else if (ev.category === 3) {
-    postflop = 0.83;
-  } else if (ev.category === 4) {
-    postflop = 0.88;
-  } else if (ev.category === 5) {
-    postflop = 0.92;
-  } else {
-    postflop = 0.97;
-  }
+function timeOut(state: TexasState, player: TexasPlayerState, now: number, seats: PlayerSeat[]): Step {
+  const type = turnOf(state, player).toCall > 0 ? 'fold' : 'check';
+  const away = changePlayer(state, player.playerId, { away: true });
+  const asleep = away.players.find((p) => p.playerId === player.playerId)!;
+  return applyBettingMove(away, asleep, momentOf(state, type), now, seats, true);
+}
 
-  if (communityCards.length < 5 && ev.category < 4) {
-    if (hasFlushDraw(holeCards, communityCards)) postflop += 0.16;
-    if (hasStraightDraw(holeCards, communityCards)) postflop += 0.12;
+const momentOf = <T extends string>(state: TexasState, type: T) => ({
+  type,
+  hand: state.handNumber,
+  street: state.street,
+});
+
+/** Someone dropped out in the middle of their turn, or is back again. */
+function adjustClock(state: TexasState, player: TexasPlayerState, now: number, seats: PlayerSeat[]): TexasState | null {
+  const { shortClock, ms } = clockFor(state, player, seats.find((s) => s.id === player.playerId));
+  if (shortClock === state.shortClock) return null;
+  const phaseDeadline = shortClock
+    ? Math.min(state.phaseDeadline ?? Infinity, now + ms)
+    : Math.max(state.turnStartedAt + ms, now + SHORT_TURN_MS);
+  return { ...state, shortClock, phaseDeadline };
+}
+
+function runTurn(state: TexasState, player: TexasPlayerState, now: number, seats: PlayerSeat[]): Step | null {
+  if (now >= (state.phaseDeadline ?? 0)) return timeOut(state, player, now, seats);
+  const adjusted = adjustClock(state, player, now, seats);
+  if (adjusted) return { state: adjusted };
+  if (!player.plan || now < state.turnStartedAt + THINK_MS) return null;
+  const { toCall } = turnOf(state, player);
+  // Going all-in is never automatic: ask instead.
+  if (player.plan === 'call_any' && toCall >= player.chips) {
+    return { state: changePlayer(state, player.playerId, { plan: null }) };
   }
-  return Math.min(0.99, postflop);
+  const type = toCall === 0 ? 'check' : player.plan === 'call_any' ? 'call' : 'fold';
+  return applyBettingMove(state, player, momentOf(state, type), now, seats);
+}
+
+function onDeadline(state: TexasState, now: number, seats: PlayerSeat[]): Step | null {
+  if (state.phase === 'showdown') return afterShowdown(state, now, seats);
+  if (state.phase === 'rebuy') return dealHand(leaveOut(state, []), now, seats);
+  if (!state.handsUp) return null;
+  return state.street === 'river' ? award(state, now, seats) : nextStreet(state, now, seats);
+}
+
+const activePlayer = (state: TexasState) =>
+  isStreet(state.phase) ? state.players.find((p) => p.playerId === state.activePlayerId) : undefined;
+
+// ---------------------------------------------------------------- what others see
+
+function publicPlayer(state: TexasState, p: TexasPlayerState): TexasPlayerPublic {
+  const faceUp = isDealtIn(p) && (p.shown || (state.handsUp && isInHand(p)));
+  const hand = faceUp ? handOf(state, p) : {};
+  return {
+    playerId: p.playerId,
+    chips: p.chips,
+    bet: p.bet,
+    dealtIn: isDealtIn(p),
+    folded: p.folded,
+    allIn: p.allIn,
+    acted: p.acted,
+    away: p.away,
+    canRebuy: canRebuy(state, p),
+    rebuys: p.rebuys,
+    move: p.move,
+    cards: faceUp ? p.holeCards : undefined,
+    handName: faceUp ? (state.handNames?.[p.playerId] ?? hand.handName) : undefined,
+    bestFive: hand.bestFive,
+    winChance: state.winChances?.[p.playerId],
+    handNet: p.handNet,
+  };
+}
+
+function handOf(
+  { communityCards }: TexasState,
+  { holeCards }: TexasPlayerState,
+): { handName?: LocalizedText; bestFive?: PlayingCard[] } {
+  if (holeCards.length !== 2) return {};
+  if (communityCards.length < 3) return { handName: nameHoleCards(holeCards) };
+  const hand = evaluateTexasHand([...holeCards, ...communityCards]);
+  return { handName: nameHand(hand), bestFive: hand.bestFive };
+}
+
+function nextBlinds(state: TexasState): TexasPublicState['nextBlinds'] {
+  const every = blindsEvery(state.options);
+  const inHands = every - ((state.handNumber - 1) % every);
+  if (state.finalHand !== null && state.handNumber + inHands > state.finalHand) return undefined;
+  return { inHands, ...blindsAt(state.handNumber + inHands, state.options) };
 }
 
 export const texasGame: GameDefinition<
@@ -595,398 +856,167 @@ export const texasGame: GameDefinition<
   id: 'texas',
   minPlayers: 2,
   maxPlayers: 10,
-  defaultOptions: {
-    startingChips: 2000,
-    smallBlind: 10,
-    bigBlind: 20,
-    allowRebuy: true,
-    turnSeconds: 25,
-    blindIncreaseEveryHands: 0,
-  },
+  defaultOptions: { startingChips: 2_000, turnSeconds: 25, sessionHands: 20, allowRebuy: true },
 
-  createInitialState(seats: PlayerSeat[], rawOptions: TexasOptions) {
-    const options: TexasOptions = { ...this.defaultOptions, ...rawOptions };
-    const seatOrder = seats.map((s) => s.id);
-    const initialPlayers: TexasPlayerState[] = seatOrder.map((id) => ({
-      playerId: id,
+  createInitialState(seats, rawOptions) {
+    const options = { ...this.defaultOptions, ...rawOptions };
+    const players = seats.map((s): TexasPlayerState => ({
+      playerId: s.id,
       chips: options.startingChips,
       holeCards: [],
-      betThisStreet: 0,
-      committedThisHand: 0,
+      bet: 0,
+      committed: 0,
+      chipsAtDeal: options.startingChips,
       folded: false,
       allIn: false,
-      busted: false,
-      rebuyCount: 0,
+      acted: false,
+      plan: null,
+      away: false,
+      satOut: false,
+      shown: false,
+      rebuys: 0,
       totalBuyIn: options.startingChips,
+      handsWon: 0,
+      biggestPot: 0,
     }));
-    const state = startNewHand(seatOrder, initialPlayers, 0, 1, options, Date.now());
-    return { state, voiceClip: 'new_hand', sfx: 'cardSlide' };
+    const beforeFirstHand: TexasState = {
+      options,
+      phase: 'showdown',
+      street: 'preflop',
+      handNumber: 0,
+      finalHand: optionFinalHand(options),
+      players,
+      dealerIndex: randomInt(players.length),
+      smallBlindId: '',
+      bigBlindId: '',
+      smallBlind: 0,
+      bigBlind: 0,
+      deck: [],
+      communityCards: [],
+      currentBet: 0,
+      minRaise: 0,
+      lastRaiserId: null,
+      activePlayerId: null,
+      turnStartedAt: 0,
+      shortClock: false,
+      handsUp: false,
+      readyIds: [],
+      waitingForIds: [],
+    };
+    return dealHand(beforeFirstHand, Date.now(), seats);
   },
 
   applyAction(state, actorId, action, seats) {
+    if (state.phase === 'game_over') return { state, error: REFUSED.over };
     const now = Date.now();
-    if (action.type === 'next_hand') {
-      if (state.phase !== 'showdown') return { state };
-      const next = startNewHand(
-        state.seatOrder,
-        state.players,
-        state.dealerCursor,
-        state.handNumber + 1,
-        state.options,
-        now,
-      );
-      if (next.phase === 'game_over' && next.rankings) {
-        return {
-          state: next,
-          voiceClip: 'showdown',
-          sfx: 'victoryFanfare',
-          scoreDeltas: computeScoreDeltas(next.rankings),
-        };
-      }
-      return {
-        state: next,
-        voiceClip: 'new_hand',
-        sfx: 'cardSlide',
-      };
-    }
-
-    if (action.type === 'reveal_bluff') {
-      if (state.phase !== 'showdown') {
-        return { state, error: 'Can only show cards during showdown' };
-      }
-      const actor = state.players.find((p) => p.playerId === actorId);
-      if (!actor || actor.busted || actor.holeCards.length !== 2) {
-        return { state, error: 'No hole cards to reveal' };
-      }
-      if (state.revealedHands?.[actorId]) {
-        return { state };
-      }
-      const ev = evaluateTexasHand([...actor.holeCards, ...state.communityCards]);
-      const revealedHands = {
-        ...(state.revealedHands ?? {}),
-        [actorId]: {
-          cards: actor.holeCards,
-          label: { zh: ev.labelZh, en: ev.labelEn },
-        },
-      };
-      return {
-        state: { ...state, revealedHands },
-        sfx: 'revealDrum',
-      };
-    }
-
-    if (action.type === 'settle_session') {
-      if (state.phase !== 'showdown') {
-        return { state, error: 'Can only settle session during showdown' };
-      }
-      const isHost =
-        seats.find((s) => s.id === actorId)?.isHost || actorId === state.seatOrder[0];
-      if (!isHost) {
-        return { state, error: 'Only host can settle session' };
-      }
-      const rankings = computeRankings(state.players);
-      return {
-        state: {
-          ...state,
-          phase: 'game_over',
-          activePlayerId: null,
-          phaseDeadline: undefined,
-          rankings,
-        },
-        scoreDeltas: computeScoreDeltas(rankings),
-        voiceClip: 'showdown',
-        sfx: 'victoryFanfare',
-      };
-    }
-
-    if (
-      state.phase === 'showdown' ||
-      state.phase === 'game_over' ||
-      actorId !== state.activePlayerId
-    ) {
-      return { state, error: 'Not your turn' };
-    }
-
-    const players = state.players.map((p) => ({ ...p }));
-    const actorIdx = players.findIndex((p) => p.playerId === actorId);
-    if (actorIdx < 0) return { state, error: 'Unknown player' };
-    const player = players[actorIdx];
-
-    if (action.type === 'fold') {
-      player.folded = true;
-      player.lastAction = { zh: '弃牌', en: 'Fold' };
-      const actedThisStreet = Array.from(new Set([...state.actedThisStreet, actorId]));
-      return afterPlayerAction({ ...state, players, actedThisStreet }, actorIdx, now);
-    }
-
-    if (action.type === 'check_call') {
-      const needed = Math.max(0, state.currentBet - player.betThisStreet);
-      const paid = Math.min(player.chips, needed);
-      player.chips -= paid;
-      player.betThisStreet += paid;
-      player.committedThisHand += paid;
-      if (player.chips === 0) player.allIn = true;
-      player.lastAction =
-        needed === 0
-          ? { zh: '过牌', en: 'Check' }
-          : player.allIn
-            ? { zh: `全下 ¥${player.betThisStreet}`, en: `All-In ${player.betThisStreet}` }
-            : { zh: `跟注 ¥${paid}`, en: `Call ${paid}` };
-
-      const actedThisStreet = Array.from(new Set([...state.actedThisStreet, actorId]));
-      return afterPlayerAction({ ...state, players, actedThisStreet }, actorIdx, now);
-    }
-
-    if (action.type === 'all_in') {
-      const targetStreetBet = player.betThisStreet + player.chips;
-      const paid = player.chips;
-      player.chips = 0;
-      player.betThisStreet = targetStreetBet;
-      player.committedThisHand += paid;
-      player.allIn = true;
-      player.lastAction = { zh: `全下 ¥${targetStreetBet}`, en: `All-In ${targetStreetBet}` };
-
-      let currentBet = state.currentBet;
-      let minRaiseDelta = state.minRaiseDelta;
-      let actedThisStreet = Array.from(new Set([...state.actedThisStreet, actorId]));
-
-      if (targetStreetBet > currentBet) {
-        const delta = targetStreetBet - currentBet;
-        currentBet = targetStreetBet;
-        if (delta >= minRaiseDelta) {
-          minRaiseDelta = delta;
-          actedThisStreet = [actorId]; // Reopen betting for others
-        }
-      }
-
-      const res = afterPlayerAction(
-        { ...state, players, currentBet, minRaiseDelta, actedThisStreet },
-        actorIdx,
-        now,
-      );
-      return { ...res, voiceClip: res.voiceClip ?? 'all_in' };
-    }
-
-    if (action.type === 'raise_to') {
-      const maxTotal = player.betThisStreet + player.chips;
-      const minTotal = Math.min(maxTotal, state.currentBet + state.minRaiseDelta);
-      const targetStreetBet = Math.max(minTotal, Math.min(maxTotal, Math.floor(action.amount)));
-      const paid = Math.max(0, targetStreetBet - player.betThisStreet);
-      if (paid <= 0) {
-        return { state, error: 'Invalid raise amount' };
-      }
-      player.chips -= paid;
-      player.betThisStreet = targetStreetBet;
-      player.committedThisHand += paid;
-      if (player.chips === 0) player.allIn = true;
-
-      const delta = targetStreetBet - state.currentBet;
-      const isFullRaise = delta >= state.minRaiseDelta;
-      const currentBet = Math.max(state.currentBet, targetStreetBet);
-      const minRaiseDelta = isFullRaise ? delta : state.minRaiseDelta;
-      const actedThisStreet = isFullRaise
-        ? [actorId]
-        : Array.from(new Set([...state.actedThisStreet, actorId]));
-
-      player.lastAction = player.allIn
-        ? { zh: `全下 ¥${targetStreetBet}`, en: `All-In ${targetStreetBet}` }
-        : { zh: `加注到 ¥${targetStreetBet}`, en: `Raise to ${targetStreetBet}` };
-
-      const res = afterPlayerAction(
-        { ...state, players, currentBet, minRaiseDelta, actedThisStreet },
-        actorIdx,
-        now,
-      );
-      return {
-        ...res,
-        voiceClip: player.allIn ? res.voiceClip ?? 'all_in' : res.voiceClip,
-      };
-    }
-
-    return { state };
+    const present = welcomeBack(state, actorId, now);
+    const player = present.players.find((p) => p.playerId === actorId);
+    if (!player) return { state, error: REFUSED.unknown };
+    const result = applyByType(present, player, action as Record<string, unknown>, now, seats);
+    return result.error ? { state, error: result.error } : result;
   },
 
   onTick(state, now, seats) {
-    if (!state.phaseDeadline || now < state.phaseDeadline || state.phase === 'game_over') {
-      return null;
-    }
-
-    if (state.phase === 'showdown') {
-      const next = startNewHand(
-        state.seatOrder,
-        state.players,
-        state.dealerCursor,
-        state.handNumber + 1,
-        state.options,
-        now,
-      );
-      if (next.phase === 'game_over' && next.rankings) {
-        return {
-          state: next,
-          voiceClip: 'showdown',
-          sfx: 'victoryFanfare',
-          scoreDeltas: computeScoreDeltas(next.rankings),
-        };
-      }
-      return {
-        state: next,
-        voiceClip: 'new_hand',
-        sfx: 'cardSlide',
-      };
-    }
-
-    // All-in early runout street tick
-    if (!state.activePlayerId) {
-      const prevPhase = state.phase;
-      const next = advanceStreetOrShowdown(state, now);
-      const voiceMap: Record<string, string> = {
-        flop: 'flop',
-        turn: 'turn',
-        river: 'river',
-        showdown: 'showdown',
-      };
-      return {
-        state: next,
-        voiceClip: next.phase !== prevPhase ? voiceMap[next.phase] : undefined,
-        sfx: next.phase === 'showdown' ? 'revealDrum' : 'cardSlide',
-      };
-    }
-
-    // Turn timeout: Check if possible, otherwise Fold
-    const actor = state.players.find((p) => p.playerId === state.activePlayerId);
-    if (!actor) return null;
-    const canCheck = actor.betThisStreet >= state.currentBet;
-    return this.applyAction(
-      state,
-      actor.playerId,
-      canCheck ? { type: 'check_call' } : { type: 'fold' },
-      seats,
-    );
+    const player = activePlayer(state);
+    if (player) return runTurn(state, player, now, seats);
+    if (!state.phaseDeadline) return null;
+    // Whoever kept the table waiting may have dropped out in the meantime.
+    if (now >= state.phaseDeadline || everyoneIsReady(state, seats)) return onDeadline(state, now, seats);
+    return null;
   },
 
   forceSkipCurrent(state, seats) {
+    if (state.phase === 'game_over') return { state };
     const now = Date.now();
-    if (state.phase === 'showdown') {
-      return this.applyAction(state, state.seatOrder[0], { type: 'next_hand' }, seats);
-    }
-    return this.onTick?.({ ...state, phaseDeadline: now - 1 }, now, seats) ?? { state };
+    const player = activePlayer(state);
+    const step = player ? timeOut(state, player, now, seats) : onDeadline(state, now, seats);
+    return step ?? { state };
   },
 
-  projectPublic(state): TexasPublicState {
-    const players: TexasPlayerPublic[] = state.players.map((p) => {
-      const rev = state.revealedHands?.[p.playerId];
-      return {
-        playerId: p.playerId,
-        chips: p.chips,
-        betThisStreet: p.betThisStreet,
-        committedThisHand: p.committedThisHand,
-        folded: p.folded,
-        allIn: p.allIn,
-        busted: p.busted,
-        rebuyCount: p.rebuyCount,
-        totalBuyIn: p.totalBuyIn,
-        lastAction: p.lastAction,
-        revealedCards: rev?.cards,
-        bestHandLabel: rev?.label,
-        winningFiveCards: state.winningFiveByPlayer?.[p.playerId],
-      };
-    });
+  shiftDeadlines: (state, deltaMs) => ({
+    ...state,
+    turnStartedAt: state.turnStartedAt + deltaMs,
+    phaseDeadline: state.phaseDeadline && state.phaseDeadline + deltaMs,
+  }),
+
+  projectPublic(state) {
+    const pots = splitPots(state.players);
     return {
       phase: state.phase,
+      street: state.street,
       handNumber: state.handNumber,
-      dealerId: state.seatOrder[state.dealerCursor] ?? state.seatOrder[0],
+      finalHand: state.finalHand,
+      lastHandCalled: state.finalHand !== optionFinalHand(state.options),
+      smallBlind: state.smallBlind,
+      bigBlind: state.bigBlind,
+      nextBlinds: nextBlinds(state),
+      startingChips: state.options.startingChips,
+      dealerId: state.players[state.dealerIndex].playerId,
       smallBlindId: state.smallBlindId,
       bigBlindId: state.bigBlindId,
-      currentSmallBlind: state.currentSmallBlind,
-      currentBigBlind: state.currentBigBlind,
       activePlayerId: state.activePlayerId,
+      handsUp: state.handsUp,
       communityCards: state.communityCards,
-      pot: totalPot(state.players),
-      sidePots: computeSidePots(state.players),
+      pot: potOf(state.players),
+      pots: pots.length > 1 ? pots : [],
       currentBet: state.currentBet,
-      minRaiseDelta: state.minRaiseDelta,
-      players,
-      showdownResults: state.showdownResults,
+      players: state.players.map((p) => publicPlayer(state, p)),
+      results: state.results,
+      readyIds: state.readyIds,
+      waitingForIds: state.waitingForIds,
       rankings: state.rankings,
       phaseDeadline: state.phaseDeadline,
     };
   },
 
-  projectPrivate(state, playerId): TexasPrivateState {
+  projectPrivate(state, playerId) {
     const player = state.players.find((p) => p.playerId === playerId);
-    const holeCards = player?.holeCards ?? [];
-    const toCall = player ? Math.max(0, state.currentBet - player.betThisStreet) : 0;
-    const maxRaiseTo = player ? player.betThisStreet + player.chips : 0;
-    const minRaiseTo = Math.min(maxRaiseTo, state.currentBet + state.minRaiseDelta);
-    const ev =
-      holeCards.length === 2
-        ? evaluateTexasHand([...holeCards, ...state.communityCards])
-        : undefined;
-
+    if (!player) return { playerId, holeCards: [], canPlan: false, plan: null, canShow: false };
     return {
       playerId,
-      holeCards,
-      isTurn: state.activePlayerId === playerId && state.phase !== 'showdown',
-      canCheck: toCall === 0,
-      toCall,
-      minRaiseTo,
-      maxRaiseTo,
-      currentBestHand: ev
-        ? { labelZh: ev.labelZh, labelEn: ev.labelEn, bestFive: ev.bestFive }
-        : undefined,
+      holeCards: player.holeCards,
+      ...handOf(state, player),
+      turn: activePlayer(state) === player ? turnOf(state, player) : undefined,
+      canPlan: canPlan(state, player),
+      plan: player.plan,
+      canShow: canShow(state, player),
     };
   },
 
-  computeBotAction(state, botId) {
-    if (state.phase === 'showdown' || state.phase === 'game_over') return null;
-    if (state.activePlayerId !== botId) return null;
-
+  computeBotAction(state, botId, seats) {
     const player = state.players.find((p) => p.playerId === botId);
-    if (!player || player.holeCards.length !== 2) return null;
-
-    const toCall = Math.max(0, state.currentBet - player.betThisStreet);
-    const pot = totalPot(state.players);
-    const effectiveCall = Math.min(toCall, player.chips);
-    const potOdds = effectiveCall / Math.max(1, pot + effectiveCall);
-    const strength = evaluateBotStrength(player.holeCards, state.communityCards);
-    const maxRaiseTo = player.betThisStreet + player.chips;
-    const minRaiseTo = Math.min(maxRaiseTo, state.currentBet + state.minRaiseDelta);
-
-    if (toCall === 0) {
-      if (strength >= 0.72 && player.chips > state.currentBigBlind && Math.random() < 0.55) {
-        const target = Math.min(
-          maxRaiseTo,
-          Math.max(minRaiseTo, Math.round(state.currentBet + Math.max(state.currentBigBlind * 2, pot * 0.55))),
-        );
-        return { type: 'raise_to', amount: target };
-      }
-      if (strength >= 0.56 && player.chips > state.currentBigBlind * 2 && Math.random() < 0.25) {
-        const target = Math.min(
-          maxRaiseTo,
-          Math.max(minRaiseTo, Math.round(state.currentBet + Math.max(state.currentBigBlind * 2, pot * 0.4))),
-        );
-        return { type: 'raise_to', amount: target };
-      }
-      return { type: 'check_call' };
+    if (!player) return null;
+    if (state.phase === 'showdown' || state.phase === 'rebuy') {
+      if (!isUndecided(state)(player)) return null;
+      // An AI that covers for a guest does not spend another stack in their name.
+      const mayBuy = seats.find((s) => s.id === botId)?.isBot && player.rebuys < 3;
+      return { type: mayBuy ? 'rebuy' : 'sit_out' };
     }
-
-    const stackRatio = effectiveCall / Math.max(1, player.chips);
-    if (stackRatio > 0.55 && strength < 0.62) {
-      return { type: 'fold' };
-    }
-    if (effectiveCall > state.currentBigBlind * 4 && strength < 0.45) {
-      return { type: 'fold' };
-    }
-    if (effectiveCall > state.currentBigBlind && strength < potOdds * 1.15) {
-      return { type: 'fold' };
-    }
-    if (strength >= 0.82 && Math.random() < 0.4 && player.chips > toCall + state.minRaiseDelta) {
-      const target = Math.min(
-        maxRaiseTo,
-        Math.max(minRaiseTo, Math.round(state.currentBet + Math.max(state.minRaiseDelta, pot * 0.6))),
-      );
-      return { type: 'raise_to', amount: target };
-    }
-    return { type: 'check_call' };
+    if (activePlayer(state) !== player) return null;
+    const firstToSeeCards = !state.players.some((p) => p.acted);
+    const pause = firstToSeeCards ? THINK_NEW_CARDS_MS : THINK_MS;
+    if (Date.now() < state.turnStartedAt + pause) return null;
+    const opponents = state.players.filter((p) => p !== player && isInHand(p));
+    const pot = potOf(state.players);
+    const decision = decideForBot({
+      playerId: botId,
+      handNumber: state.handNumber,
+      holeCards: player.holeCards,
+      board: state.communityCards,
+      turn: turnOf(state, player),
+      bet: player.bet,
+      chips: player.chips,
+      pot,
+      potBefore: pot - sum(state.players.map((p) => p.bet)),
+      currentBet: state.currentBet,
+      bigBlind: state.bigBlind,
+      opponents: opponents.length,
+      committedOpponents: opponents.filter((p) => p.allIn || p.bet === state.currentBet).length,
+      hasLead: state.lastRaiserId === botId,
+    });
+    return { ...decision, hand: state.handNumber, street: state.street };
   },
+
+  // The pause before a move is kept in computeBotAction, so each seat waits for its own turn.
+  botPaceMs: () => [0, 600],
 };

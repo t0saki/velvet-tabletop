@@ -13,8 +13,6 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10
 
       - uses: actions/setup-node@v4
         with:
@@ -27,8 +25,25 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
-      - name: Run unit & LAN integration tests
+      - name: Tests
         run: pnpm test
 
       - name: Production build
         run: pnpm build
+
+      - name: The built server starts
+        run: |
+          PORT=3210 pnpm start & sleep 3
+          curl --fail --silent http://127.0.0.1:3210/api/health
+          curl --fail --silent http://127.0.0.1:3210/ | grep -q '<div id="root">'
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t velvet-tabletop .
+      - name: The container starts and is healthy
+        run: |
+          docker run -d --name velvet -p 3210:3210 velvet-tabletop
+          for _ in $(seq 20); do curl --fail --silent http://127.0.0.1:3210/api/health && exit 0; sleep 1; done
+          docker logs velvet; exit 1

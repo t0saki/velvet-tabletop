@@ -21,22 +21,12 @@ interface VideoJob {
   prompt: string;
 }
 
-// Strictly capped at 3 short 4s 720p silent flash loops to minimize ARK cost
+// Short 4s 720p silent loops, to keep the ARK cost low.
 const JOBS: VideoJob[] = [
-  {
-    filename: 'lobby-velvet.mp4',
-    prompt:
-      'Overhead angled cinematic shot of a luxury dark emerald green velvet tabletop salon lit by warm flickering golden candlelight, subtle floating golden dust bokeh particles, slow smooth atmospheric camera drift, no people, no text, upscale dark fantasy lounge.',
-  },
   {
     filename: 'night-gothic.mp4',
     prompt:
       'Atmospheric gothic stained-glass castle hall under a glowing silver-blue moonlit mist, warm flickering brass candelabras casting soft shadows on stone walls, slow drifting fog, dark mystery board game mood, no people, no text.',
-  },
-  {
-    filename: 'casino-party.mp4',
-    prompt:
-      'Upscale Art-Deco Monte Carlo velvet gaming lounge background with warm golden chandelier bokeh and subtle emerald and ruby neon ambient reflections, smooth gentle camera float, luxury party vibe, no people, no text.',
   },
 ];
 

@@ -1,327 +1,457 @@
+import type { LocalizedText } from '../../shared/types/common.js';
 import type { Language, PlayerSeat } from '../../shared/types.js';
-import type {
-  LocalizedText,
-  UndercoverClueRecord,
-  UndercoverOptions,
-  UndercoverPrivateState,
-  UndercoverPublicState,
-  UndercoverRole,
-} from '../../shared/gameTypes.js';
-import { UNDERCOVER_WORD_PAIRS } from '../data/undercoverWords.js';
-import type { GameDefinition, GameStepResult } from './engine.js';
+import {
+  ELIMINATION,
+  GUESS_REVEAL,
+  MAX_CLUE_WIDTH,
+  ballotTimeline,
+  clueWidth,
+  discussionIds,
+  majorityOf,
+  type UndercoverBallots,
+  type UndercoverClue,
+  type UndercoverEliminated,
+  type UndercoverGuess,
+  type UndercoverOptions,
+  type UndercoverPhase,
+  type UndercoverPrivateState,
+  type UndercoverPublicState,
+  type UndercoverResult,
+  type UndercoverRole,
+  type UndercoverSide,
+} from '../../shared/types/undercover.js';
+import { chooseClue, chooseGuess, chooseVote } from '../data/undercoverBots.js';
+import { cleanLine, containsWord, isRightGuess } from '../data/undercoverText.js';
+import { UNDERCOVER_WORD_PAIRS, type UndercoverWord } from '../data/undercoverWords.js';
+import { pickOne, randomInt, shuffle } from '../lib/random.js';
+import type { GameDefinition, GameStep, GameStepResult, MatchContext } from './engine.js';
 
-function shuffle<T>(arr: T[]): T[] {
-  const copy = [...arr];
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-}
+const PEEK_MS = 45_000;
+const VOTE_MS = 45_000;
+/** Once every ballot is in, the last voter still gets a moment to change their mind. */
+const LAST_CHANGE_MS = 2_500;
+const GUESS_MS = 40_000;
+/** Speeches in the extra round after a tie are short. */
+const PK_SECONDS = 25;
+/** An AI waits this long before it speaks, so that the clue before it can be read. */
+const BOT_CLUE_MS = 4_000;
 
-const BOT_CLUE_BANK: Record<string, string[]> = {
-  food: [
-    '香气挺上头的 · Tempting aroma',
-    '吃起来很有满足感 · Satisfying',
-    '聚会夜宵常客 · Party staple',
-    '味道蛮有记忆点 · Distinct taste',
-    '口感层次很丰富 · Great texture',
-    '街边和店里都能买到 · Easy to find',
-    '冷热吃各有风味 · Tasty treat',
-    '配饮料简直绝配 · Pairs with drinks',
-    '不少人每周都要来一口 · Weekly fave',
-    '颜值和风味都在线 · Crowd pleaser',
-    '老少皆宜的一口 · Classic favorite',
-    '越吃越让人停不下来 · Addictive',
-  ],
-  life: [
-    '几乎每天都会用到 · Daily staple',
-    '家里和出门都少不了 · Must-have',
-    '造型设计挺实用的 · Handy design',
-    '质感摸起来挺舒服 · Nice texture',
-    '价格不算太夸张 · Affordable item',
-    '用久了真离不开 · Hard to skip',
-    '放在房间里很常见 · Common around home',
-    '送礼自用都挺合适 · Practical pick',
-    '大小携带还算方便 · Easy to carry',
-    '生活里存在感很高 · Everyday gear',
-    '换季时特别派得上用场 · Seasonal hit',
-    '材质和细节很讲究 · Well crafted',
-  ],
-  pop: [
-    '知名度真的超级高 · Iconic hit',
-    '一提起大家都秒懂 · Crowd favorite',
-    '名场面特别多 · Memorable scenes',
-    '氛围感直接拉满 · Pure vibes',
-    '网上讨论度一直很高 · Trending topic',
-    '周末放松很适合这个 · Weekend pick',
-    '很有辨识度的经典 · Unmistakable',
-    '粉丝群体非常庞大 · Huge fanbase',
-    '童年或青春回忆杀 · Nostalgic hit',
-    '节奏和看点都很足 · Full of hype',
-    '经常被拿来玩梗 · Meme-worthy',
-    '聚会聊起来停不下 · Hot topic',
-  ],
-  tech: [
-    '现代人几乎离不开 · Modern staple',
-    '用顺手了效率翻倍 · Super handy',
-    '更新换代速度挺快 · Evolves fast',
-    '出门总想带着或打开 · Go-to tech',
-    '功能越来越聪明了 · Smart features',
-    '没电或断网会很慌 · Essential tool',
-    '界面或外观挺酷的 · Sleek look',
-    '上班摸鱼都能见到 · Work & play',
-    '年轻人群体里超火 · Super popular',
-    '操作其实很容易上手 · User friendly',
-    '科技感还挺足的 · High-tech vibe',
-    '每天不碰几下不习惯 · Daily habit',
-  ],
-  nature: [
-    '大自然里的奇观 · Natural wonder',
-    '画面感特别震撼 · Visually stunning',
-    '外观特征很明显 · Distinct look',
-    '纪录片里经常出现 · Doc favorite',
-    '颜色和形态很迷人 · Vivid beauty',
-    '让人一眼就印象深刻 · Unforgettable',
-    '生态或季节感很强 · Seasonal aura',
-    '远离城市更容易见到 · Wild & free',
-    '自带一种独特气场 · Unique charm',
-    '适合拍照打卡的画面 · Photogenic',
-    '说起来挺有生命力的 · Full of life',
-    '名字听着就很有画面 · Evocative',
-  ],
-  party: [
-    '打工人和学生都懂 · So relatable',
-    '一聊这个全桌炸锅 · Table icebreaker',
-    '真实到有点扎心 · Too real',
-    '聚会吐槽高频词 · Party classic',
-    '情绪价值直接拉满 · Big mood',
-    '朋友圈经常刷到 · Social feed hit',
-    '经历过的人会心一笑 · Know the feel',
-    '自带喜剧和戏剧感 · Pure drama',
-    '既期待又有点纠结 · Mixed feelings',
-    '听完瞬间有共鸣 · Instant vibe',
-    '过节或周末常发生 · Weekend mood',
-    '人生必经名场面 · Classic moment',
-  ],
-  blank: [
-    '感觉生活里挺常见 · Fairly common',
-    '大家都应该接触过 · Familiar to all',
-    '说出来很有画面感 · Easy to picture',
-    '平时关注度还不低 · Well known',
-    '辨识度其实挺高的 · Recognizable',
-    '这个词还挺有意思 · Pretty neat',
-    '第一反应还挺亲切 · Feels familiar',
-    '聊起来话题蛮多的 · Good talking point',
-    '特征其实比较明显 · Clear traits',
-    '算是大家的共同记忆 · Shared memory',
-    '听名字就很有氛围 · Nice vibe',
-    '日常出镜率不算低 · Pops up often',
-  ],
-};
+const ABSTAIN = 'abstain';
 
 export interface UndercoverState {
   options: UndercoverOptions;
   language: Language;
-  phase: UndercoverPublicState['phase'];
+  phase: UndercoverPhase;
+  phaseDeadline?: number;
   round: number;
-  categoryId?: string;
-  category: LocalizedText;
-  civilianWord: LocalizedText;
-  undercoverWord: LocalizedText;
+  lastRound: number;
+  categoryId: string;
+  civilianWord: UndercoverWord;
+  undercoverWord: UndercoverWord;
   seatOrder: string[];
   roles: Record<string, UndercoverRole>;
   aliveIds: string[];
-  eliminatedIds: string[];
-  peekedIds: string[];
-  clueQueue: string[];
+  eliminated: UndercoverEliminated[];
+  readyIds: string[];
+  /** Opened the last normal round; the next one starts with the seat after. */
+  starterId: string;
+  speakerIds: string[];
   currentSpeakerId: string | null;
-  clues: UndercoverClueRecord[];
-  votes: Record<string, string>;
-  voteHistory: UndercoverPublicState['voteHistory'];
+  turnStartedAt: number;
+  clues: UndercoverClue[];
+  readyToVoteIds: string[];
   pkIds: string[] | null;
-  lastEliminated: UndercoverPublicState['lastEliminated'];
-  winner?: 'civilians' | 'undercover';
-  phaseDeadline?: number;
+  /** A player id or ABSTAIN. */
+  votes: Record<string, string>;
+  ballots: UndercoverBallots[];
+  guess: (UndercoverGuess & { text: string }) | null;
+  result: UndercoverResult | null;
 }
 
 export type UndercoverAction =
-  | { type: 'peek_ready' }
-  | { type: 'submit_clue'; clue: string }
-  | { type: 'cast_vote'; targetId: string }
-  | { type: 'next_round' };
+  | { type: 'ready' }
+  /** `turn` is the number of clues on the table, so that a late second tap changes nothing. */
+  | { type: 'submit_clue'; turn: number; clue: string }
+  | { type: 'spoken_clue'; turn: number }
+  | { type: 'ready_to_vote'; ready: boolean }
+  | { type: 'start_vote' }
+  /** `ballot` is the number of votes held before; `targetId` null abstains. */
+  | { type: 'cast_vote'; ballot: number; targetId: string | null }
+  | { type: 'guess_word'; guess: string };
 
-function resolveCategoryId(state: UndercoverState): string {
-  if (state.categoryId && BOT_CLUE_BANK[state.categoryId]) {
-    return state.categoryId;
-  }
-  const en = state.category.en.toLowerCase();
-  if (en.includes('food')) return 'food';
-  if (en.includes('life')) return 'life';
-  if (en.includes('pop')) return 'pop';
-  if (en.includes('tech')) return 'tech';
-  if (en.includes('nature')) return 'nature';
-  return 'party';
+type Step = GameStep<UndercoverState>;
+type StepResult = GameStepResult<UndercoverState>;
+
+const refuse = (state: UndercoverState, zh: string, en: string): StepResult => ({
+  state,
+  error: { zh, en },
+});
+
+// ---------------------------------------------------------------- setup
+
+/** What people see of a word; the rest is for the AI players and the guess. */
+const onCard = ({ zh, en }: UndercoverWord): LocalizedText => ({ zh, en });
+
+/** Sensible numbers for a table of this size, found by simulation. */
+function defaultHidden(players: number): { undercover: number; blank: number } {
+  if (players <= 5) return { undercover: 1, blank: 0 };
+  if (players <= 7) return { undercover: 1, blank: 1 };
+  return { undercover: 2, blank: 1 };
 }
 
-function buildRoleCounts(
-  count: number,
-  includeBlank: boolean,
-): UndercoverRole[] {
-  let undercoverCount = 1;
-  let blankCount = 0;
-  if (count >= 8) {
-    undercoverCount = 2;
-    blankCount = includeBlank ? 1 : 0;
-  } else if (count >= 6) {
-    undercoverCount = includeBlank ? 1 : 2;
-    blankCount = includeBlank ? 1 : 0;
-  } else {
-    undercoverCount = 1;
-    blankCount = 0;
-  }
-  const roles: UndercoverRole[] = [];
-  for (let i = 0; i < undercoverCount; i++) roles.push('undercover');
-  for (let i = 0; i < blankCount; i++) roles.push('blank');
-  while (roles.length < count) roles.push('civilian');
-  return shuffle(roles);
+/** The hidden players are always fewer than half, or they would have won before the first vote. */
+function hiddenCount(players: number, options: UndercoverOptions) {
+  const auto = defaultHidden(players);
+  const most = Math.floor((players - 1) / 2);
+  const undercover = Math.min(options.undercovers || auto.undercover, most);
+  const wantsBlank = options.blank === 'auto' ? auto.blank > 0 : options.blank === 'on';
+  return { undercover, blank: wantsBlank && undercover < most ? 1 : 0 };
 }
 
-function checkUndercoverVictory(state: UndercoverState): UndercoverState | null {
-  const aliveInfiltrators = state.aliveIds.filter(
-    (id) => state.roles[id] === 'undercover' || state.roles[id] === 'blank',
-  ).length;
-  const aliveCivilians = state.aliveIds.filter(
-    (id) => state.roles[id] === 'civilian',
-  ).length;
+/** The more people are hiding, the more votes the civilians get; also found by simulation. */
+const lastRoundFor = (hidden: number) => (hidden === 1 ? 2 : Math.min(5, hidden + 2));
 
-  if (aliveInfiltrators === 0) {
-    return {
+function drawPair(categoryId: string, usedContent: readonly string[]) {
+  const inCategory = UNDERCOVER_WORD_PAIRS.filter((p) => p.categoryId === categoryId);
+  const pool = inCategory.length > 0 ? inCategory : UNDERCOVER_WORD_PAIRS;
+  const fresh = pool.filter((p) => !usedContent.includes(p.id));
+  if (fresh.length > 0) return pickOne(fresh);
+  // Everything has been played: take one from the older half.
+  const oldestFirst = [...pool].sort((a, b) => usedContent.lastIndexOf(a.id) - usedContent.lastIndexOf(b.id));
+  return pickOne(oldestFirst.slice(0, Math.ceil(oldestFirst.length / 2)));
+}
+
+// ---------------------------------------------------------------- clues
+
+const seatedFrom = (order: string[], startId: string): string[] => {
+  const at = Math.max(0, order.indexOf(startId));
+  return [...order.slice(at), ...order.slice(0, at)];
+};
+
+function giveTurn(state: UndercoverState, now: number): UndercoverState {
+  const seconds = state.pkIds
+    ? Math.min(PK_SECONDS, state.options.clueSeconds)
+    : state.options.clueSeconds;
+  return { ...state, turnStartedAt: now, phaseDeadline: now + seconds * 1_000 };
+}
+
+function startClues(state: UndercoverState, now: number, speakerIds: string[]): UndercoverState {
+  return giveTurn(
+    {
       ...state,
-      phase: 'game_over',
-      winner: 'civilians',
-      phaseDeadline: undefined,
-    };
-  }
-  if (aliveInfiltrators >= aliveCivilians || state.aliveIds.length <= 2) {
-    return {
-      ...state,
-      phase: 'game_over',
-      winner: 'undercover',
-      phaseDeadline: undefined,
-    };
-  }
-  return null;
-}
-
-function computeUndercoverScoreDeltas(state: UndercoverState): Record<string, number> {
-  const deltas: Record<string, number> = {};
-  if (!state.winner) return deltas;
-  for (const id of state.seatOrder) {
-    const role = state.roles[id];
-    if (state.winner === 'civilians') {
-      if (role === 'civilian') {
-        deltas[id] = 3;
-      }
-    } else if (role === 'undercover' || role === 'blank') {
-      // +3 for winning infiltrator side, +1 survival bonus if still alive
-      deltas[id] = state.aliveIds.includes(id) ? 4 : 3;
-    }
-  }
-  return deltas;
-}
-
-function startClueRound(
-  state: UndercoverState,
-  now: number,
-  subsetIds?: string[],
-): UndercoverState {
-  const speakers = subsetIds ?? state.aliveIds;
-  const offset = Math.floor(Math.random() * speakers.length);
-  const rotated = [...speakers.slice(offset), ...speakers.slice(0, offset)];
-  return {
-    ...state,
-    phase: 'clue_round',
-    clueQueue: rotated.slice(1),
-    currentSpeakerId: rotated[0] ?? null,
-    votes: {},
-    phaseDeadline: now + state.options.clueSeconds * 1000,
-  };
-}
-
-function finalizeVotes(
-  state: UndercoverState,
-  now: number,
-): GameStepResult<UndercoverState> {
-  const tally = new Map<string, number>();
-  for (const targetId of Object.values(state.votes)) {
-    if (state.aliveIds.includes(targetId)) {
-      tally.set(targetId, (tally.get(targetId) ?? 0) + 1);
-    }
-  }
-  let topCount = 0;
-  let topIds: string[] = [];
-  for (const [id, count] of tally.entries()) {
-    if (count > topCount) {
-      topCount = count;
-      topIds = [id];
-    } else if (count === topCount) {
-      topIds.push(id);
-    }
-  }
-
-  if (topIds.length > 1 && !state.pkIds) {
-    // Trigger PK clue round for tied players
-    const pkState = startClueRound({ ...state, pkIds: topIds }, now, topIds);
-    return { state: pkState, sfx: 'gavelBang' };
-  }
-
-  // Resolve PK revote ties fairly at random among tied top candidates
-  const fallbackPool = state.pkIds && state.pkIds.length > 0 ? state.pkIds : state.aliveIds;
-  const eliminatedId =
-    topIds.length > 0
-      ? topIds[Math.floor(Math.random() * topIds.length)]
-      : fallbackPool[Math.floor(Math.random() * fallbackPool.length)];
-  const nextAlive = state.aliveIds.filter((id) => id !== eliminatedId);
-  const nextEliminated = [...state.eliminatedIds, eliminatedId];
-  const voteRecord = {
-    round: state.round,
-    isPk: Boolean(state.pkIds),
-    votes: { ...state.votes },
-    eliminatedId,
-  };
-
-  const afterElim: UndercoverState = {
-    ...state,
-    aliveIds: nextAlive,
-    eliminatedIds: nextEliminated,
-    pkIds: null,
-    voteHistory: [...(state.voteHistory ?? []), voteRecord],
-    lastEliminated: {
-      playerId: eliminatedId,
-      role: state.roles[eliminatedId],
-      votes: { ...state.votes },
+      phase: 'clue_round',
+      speakerIds,
+      currentSpeakerId: speakerIds[0],
+      readyToVoteIds: [],
+      votes: {},
     },
+    now,
+  );
+}
+
+function startFirstRound(state: UndercoverState, now: number): Step {
+  // A Blank with nothing to listen to first would be found out at once.
+  const starterId = pickOne(state.seatOrder.filter((id) => state.roles[id] !== 'blank'));
+  return {
+    state: startClues({ ...state, starterId }, now, seatedFrom(state.seatOrder, starterId)),
+    sfx: 'cardFlip',
   };
+}
 
-  const vic = checkUndercoverVictory(afterElim);
-  if (vic) {
-    return {
-      state: vic,
-      voiceClip: vic.winner === 'civilians' ? 'civilians_win' : 'undercover_wins',
-      sfx: 'victoryFanfare',
-      scoreDeltas: computeUndercoverScoreDeltas(vic),
-    };
+function startNextRound(state: UndercoverState, now: number): Step {
+  // By seat, never by role: who starts must not tell anybody anything.
+  const isAlive = (id: string) => state.aliveIds.includes(id);
+  const starterId = seatedFrom(state.seatOrder, state.starterId).slice(1).find(isAlive) ?? state.aliveIds[0];
+  const speakers = seatedFrom(state.seatOrder, starterId).filter(isAlive);
+  return {
+    state: startClues({ ...state, round: state.round + 1, pkIds: null, starterId }, now, speakers),
+    sfx: 'cardSlide',
+  };
+}
+
+function addClue(
+  state: UndercoverState,
+  now: number,
+  said: Pick<UndercoverClue, 'kind' | 'text'>,
+): Step {
+  const { currentSpeakerId, speakerIds, round, pkIds } = state;
+  if (!currentSpeakerId) return { state };
+  const clue = { round, isPk: pkIds !== null, playerId: currentSpeakerId, ...said };
+  const next = { ...state, clues: [...state.clues, clue] };
+  const nextSpeaker = speakerIds[speakerIds.indexOf(currentSpeakerId) + 1];
+  if (nextSpeaker) {
+    return { state: giveTurn({ ...next, currentSpeakerId: nextSpeaker }, now), sfx: 'buttonTap' };
   }
-
+  const done = { ...next, currentSpeakerId: null };
+  if (pkIds) return startVote(done, now);
   return {
     state: {
-      ...afterElim,
-      phase: 'elimination_reveal',
-      phaseDeadline: now + 4500,
+      ...done,
+      phase: 'discussion',
+      phaseDeadline: now + state.options.discussSeconds * 1_000,
+    },
+    voiceClip: 'undercover_discuss',
+    sfx: 'gavelBang',
+  };
+}
+
+// ---------------------------------------------------------------- vote
+
+function startVote(state: UndercoverState, now: number): Step {
+  return {
+    state: { ...state, phase: 'vote_round', votes: {}, phaseDeadline: now + VOTE_MS },
+    voiceClip: state.pkIds ? undefined : 'undercover_vote',
+    sfx: 'gavelBang',
+  };
+}
+
+const candidates = (state: UndercoverState): string[] => state.pkIds ?? state.aliveIds;
+
+/** In the extra round the tied players do not vote, unless there is nobody else. */
+function voters(state: UndercoverState): string[] {
+  const { pkIds, aliveIds } = state;
+  const others = aliveIds.filter((id) => !pkIds?.includes(id));
+  return others.length > 0 ? others : aliveIds;
+}
+
+function countVotes(state: UndercoverState): UndercoverBallots {
+  const voterIds = voters(state);
+  const votes = Object.fromEntries(
+    voterIds.filter((id) => (state.votes[id] ?? ABSTAIN) !== ABSTAIN).map((id) => [id, state.votes[id]]),
+  );
+  const tally = (id: string) => Object.values(votes).filter((v) => v === id).length;
+  const most = Math.max(...candidates(state).map(tally));
+  const top = most > 0 ? candidates(state).filter((id) => tally(id) === most) : [];
+  return {
+    round: state.round,
+    isPk: state.pkIds !== null,
+    votes,
+    abstainedIds: voterIds.filter((id) => !(id in votes)),
+    eliminatedId: top.length === 1 ? top[0] : null,
+    tiedIds: top.length > 1 ? top : [],
+  };
+}
+
+function openBallots(state: UndercoverState, now: number): Step {
+  const ballots = countVotes(state);
+  const { totalMs } = ballotTimeline(Object.keys(ballots.votes).length);
+  return {
+    state: {
+      ...state,
+      phase: 'vote_reveal',
+      ballots: [...state.ballots, ballots],
+      phaseDeadline: now + totalMs,
+    },
+    sfx: 'cardSlide',
+  };
+}
+
+function afterBallots(state: UndercoverState, now: number): Step {
+  const { eliminatedId, tiedIds, isPk } = state.ballots[state.ballots.length - 1];
+  if (eliminatedId) {
+    const out = { playerId: eliminatedId, role: state.roles[eliminatedId], round: state.round };
+    return {
+      state: {
+        ...state,
+        phase: 'elimination_reveal',
+        aliveIds: state.aliveIds.filter((id) => id !== eliminatedId),
+        eliminated: [...state.eliminated, out],
+        phaseDeadline: now + ELIMINATION.totalMs,
+      },
+      sfx: 'revealDrum',
+    };
+  }
+  if (tiedIds.length > 1 && !isPk) {
+    return {
+      state: startClues({ ...state, pkIds: tiedIds }, now, tiedIds),
+      voiceClip: 'undercover_pk',
+      sfx: 'gavelBang',
+    };
+  }
+  return settle(state, now);
+}
+
+// ---------------------------------------------------------------- the Blank's guess
+
+function afterElimination(state: UndercoverState, now: number): Step {
+  const out = state.eliminated[state.eliminated.length - 1];
+  return out.role === 'blank' ? startGuess(state, now, out.playerId) : settle(state, now);
+}
+
+function startGuess(state: UndercoverState, now: number, playerId: string): Step {
+  return {
+    state: {
+      ...state,
+      phase: 'blank_guess',
+      guess: { playerId, result: 'pending', text: '' },
+      phaseDeadline: now + GUESS_MS,
+    },
+    voiceClip: 'undercover_guess',
+    sfx: 'gavelBang',
+  };
+}
+
+function closeGuess(state: UndercoverState, now: number, text: string): Step {
+  if (!state.guess) return settle(state, now);
+  const right = isRightGuess(text, state.civilianWord);
+  const result = !text ? 'timeout' : right ? 'right' : 'wrong';
+  return {
+    state: {
+      ...state,
+      phase: 'guess_reveal',
+      guess: { ...state.guess, result, text },
+      phaseDeadline: now + GUESS_REVEAL.totalMs,
     },
     sfx: 'revealDrum',
   };
+}
+
+// ---------------------------------------------------------------- end
+
+function endMatch(
+  state: UndercoverState,
+  winner: UndercoverSide,
+  reason: UndercoverResult['reason'],
+): Step {
+  const { roles, seatOrder, aliveIds } = state;
+  const points: Record<string, number> = {};
+  for (const id of seatOrder) {
+    const role = roles[id];
+    if (winner === 'civilians' && role === 'civilian') points[id] = 2;
+    if (winner === 'undercover' && role === 'undercover') points[id] = 3;
+    // A Blank who is still there when the undercovers win has fooled everybody too.
+    if (winner === 'undercover' && role === 'blank' && aliveIds.includes(id)) points[id] = 2;
+    if (winner === 'blank' && role === 'blank') points[id] = 3;
+  }
+  const voiceClip = { civilians: 'civilians_win', undercover: 'undercover_wins', blank: 'blank_wins' }[winner];
+  return {
+    state: {
+      ...state,
+      phase: 'game_over',
+      phaseDeadline: undefined,
+      currentSpeakerId: null,
+      result: {
+        winner,
+        reason,
+        winnerIds: Object.keys(points),
+        points,
+        roles,
+        civilianWord: onCard(state.civilianWord),
+        undercoverWord: onCard(state.undercoverWord),
+      },
+    },
+    voiceClip,
+    sfx: 'victoryFanfare',
+    scoreDeltas: points,
+  };
+}
+
+/** After every vote: has somebody won, or does the next round start? */
+function settle(state: UndercoverState, now: number): Step {
+  if (state.guess?.result === 'right') return endMatch(state, 'blank', 'guessed');
+  const alive = (role: UndercoverRole) => state.aliveIds.filter((id) => state.roles[id] === role);
+  const undercovers = alive('undercover').length;
+  if (undercovers === 0) {
+    const [blankId] = alive('blank');
+    return blankId && !state.guess ? startGuess(state, now, blankId) : endMatch(state, 'civilians', 'all_found');
+  }
+  if (undercovers >= alive('civilian').length) return endMatch(state, 'undercover', 'outnumbered');
+  if (state.round >= state.lastRound) return endMatch(state, 'undercover', 'last_round');
+  return startNextRound(state, now);
+}
+
+/** The clock ran out, or the host skips: go on without whoever is missing. */
+function moveOn(state: UndercoverState, now: number): Step {
+  switch (state.phase) {
+    case 'word_peek':
+      return startFirstRound(state, now);
+    case 'clue_round':
+      return addClue(state, now, { kind: 'timeout', text: '' });
+    case 'discussion':
+      return startVote(state, now);
+    case 'vote_round':
+      return openBallots(state, now);
+    case 'vote_reveal':
+      return afterBallots(state, now);
+    case 'elimination_reveal':
+      return afterElimination(state, now);
+    case 'blank_guess':
+      return closeGuess(state, now, '');
+    case 'guess_reveal':
+      return settle(state, now);
+    case 'game_over':
+      return { state };
+  }
+}
+
+// ---------------------------------------------------------------- what players send
+
+type Raw = { type: string } & Record<string, unknown>;
+
+const wordOf = (state: UndercoverState, id: string): UndercoverWord | null => {
+  const role = state.roles[id];
+  if (role === 'blank') return null;
+  return role === 'undercover' ? state.undercoverWord : state.civilianWord;
+};
+
+function takeClue(state: UndercoverState, actorId: string, action: Raw, now: number): StepResult {
+  if (state.phase !== 'clue_round' || action.turn !== state.clues.length) return { state };
+  if (actorId !== state.currentSpeakerId) return refuse(state, '还没轮到你', 'It is not your turn yet');
+  if (action.type === 'spoken_clue') return addClue(state, now, { kind: 'spoken', text: '' });
+
+  const text = cleanLine(action.clue);
+  if (!text) return refuse(state, '先写一句，或者直接说出来', 'Write something, or say it out loud');
+  if (clueWidth(text) > MAX_CLUE_WIDTH) return refuse(state, '太长了，短一点', 'Too long, make it shorter');
+  const own = wordOf(state, actorId);
+  if (own && containsWord(text, own)) {
+    return refuse(state, '不能说出自己的词，换个说法', 'That gives your word away. Put it differently.');
+  }
+  return addClue(state, now, { kind: 'text', text });
+}
+
+function takeReadyToVote(
+  state: UndercoverState,
+  actorId: string,
+  action: Raw,
+  seats: PlayerSeat[],
+  now: number,
+): Step {
+  if (state.phase !== 'discussion' || !state.aliveIds.includes(actorId)) return { state };
+  if (typeof action.ready !== 'boolean') return { state };
+  const others = state.readyToVoteIds.filter((id) => id !== actorId);
+  const readyToVoteIds = action.ready ? [...others, actorId] : others;
+  const next = { ...state, readyToVoteIds };
+  const counting = discussionIds(state.aliveIds, seats);
+  const agreed = counting.filter((id) => readyToVoteIds.includes(id)).length;
+  return agreed >= majorityOf(counting.length) ? startVote(next, now) : { state: next };
+}
+
+function takeVote(state: UndercoverState, actorId: string, action: Raw, now: number): StepResult {
+  if (state.phase !== 'vote_round' || action.ballot !== state.ballots.length) return { state };
+  const voterIds = voters(state);
+  if (!voterIds.includes(actorId)) return refuse(state, '这一轮你不投票', 'You do not vote this time');
+  const { targetId } = action;
+  if (targetId !== null) {
+    if (targetId === actorId) return refuse(state, '不能投自己', 'You cannot vote for yourself');
+    if (typeof targetId !== 'string' || !candidates(state).includes(targetId)) {
+      return refuse(state, '不能投这个人', 'You cannot vote for that player');
+    }
+  }
+  const before = state.votes[actorId];
+  const votes = { ...state.votes, [actorId]: targetId ?? ABSTAIN };
+  const allIn = voterIds.every((id) => votes[id]);
+  const phaseDeadline = allIn
+    ? Math.min(state.phaseDeadline ?? Infinity, now + LAST_CHANGE_MS)
+    : state.phaseDeadline;
+  return { state: { ...state, votes, phaseDeadline }, sfx: before ? undefined : 'buttonTap' };
+}
+
+function takeGuess(state: UndercoverState, actorId: string, action: Raw, now: number): StepResult {
+  if (state.phase !== 'blank_guess' || state.guess?.playerId !== actorId) return { state };
+  const text = cleanLine(action.guess);
+  if (!text) return refuse(state, '先写下你猜的词', 'Write down your guess first');
+  if (clueWidth(text) > MAX_CLUE_WIDTH) return refuse(state, '只猜一个词', 'One word only');
+  return closeGuess(state, now, text);
 }
 
 export const undercoverGame: GameDefinition<
@@ -332,304 +462,184 @@ export const undercoverGame: GameDefinition<
   UndercoverAction
 > = {
   id: 'undercover',
-  minPlayers: 4,
+  minPlayers: 3,
   maxPlayers: 10,
   defaultOptions: {
     category: 'all',
-    includeBlank: true,
+    undercovers: 0,
+    blank: 'auto',
     clueSeconds: 30,
+    discussSeconds: 90,
   },
 
-  createInitialState(seats: PlayerSeat[], rawOptions: UndercoverOptions) {
-    const options: UndercoverOptions = { ...this.defaultOptions, ...rawOptions };
-    const pool =
-      options.category && options.category !== 'all'
-        ? UNDERCOVER_WORD_PAIRS.filter((p) => p.categoryId === options.category)
-        : UNDERCOVER_WORD_PAIRS;
-    const chosen =
-      pool[Math.floor(Math.random() * pool.length)] ?? UNDERCOVER_WORD_PAIRS[0];
-    const swap = Math.random() < 0.5;
-    const civilianWord = swap ? chosen.undercover : chosen.civilian;
-    const undercoverWord = swap ? chosen.civilian : chosen.undercover;
-
+  createInitialState(seats, rawOptions, context?: MatchContext) {
+    const options = { ...this.defaultOptions, ...rawOptions };
+    const pair = drawPair(options.category, context?.usedContent ?? []);
+    const [civilianWord, undercoverWord] = randomInt(2) ? pair.words : [...pair.words].reverse();
     const seatOrder = seats.map((s) => s.id);
-    const assigned = buildRoleCounts(seatOrder.length, options.includeBlank);
-    const roles: Record<string, UndercoverRole> = {};
-    seatOrder.forEach((id, idx) => {
-      roles[id] = assigned[idx];
+    const hidden = hiddenCount(seatOrder.length, options);
+    const deck = seatOrder.map((_, i): UndercoverRole => {
+      if (i < hidden.undercover) return 'undercover';
+      return i < hidden.undercover + hidden.blank ? 'blank' : 'civilian';
     });
-
+    const dealt = shuffle(deck);
     return {
       state: {
         options,
-        language: 'zh',
+        language: context?.language ?? 'zh',
         phase: 'word_peek',
+        phaseDeadline: Date.now() + PEEK_MS,
         round: 1,
-        categoryId: chosen.categoryId,
-        category: chosen.category,
+        lastRound: lastRoundFor(hidden.undercover + hidden.blank),
+        categoryId: pair.categoryId,
         civilianWord,
         undercoverWord,
         seatOrder,
-        roles,
-        aliveIds: [...seatOrder],
-        eliminatedIds: [],
-        peekedIds: [],
-        clueQueue: [],
+        roles: Object.fromEntries(seatOrder.map((id, i) => [id, dealt[i]])),
+        aliveIds: seatOrder,
+        eliminated: [],
+        readyIds: [],
+        starterId: seatOrder[0],
+        speakerIds: [],
         currentSpeakerId: null,
+        turnStartedAt: 0,
         clues: [],
-        votes: {},
-        voteHistory: [],
+        readyToVoteIds: [],
         pkIds: null,
-        lastEliminated: null,
+        votes: {},
+        ballots: [],
+        guess: null,
+        result: null,
       },
       voiceClip: 'game_starting',
+      usedContent: [pair.id],
     };
   },
 
-  applyAction(state, actorId, action) {
+  applyAction(state, actorId, action, seats): StepResult {
     const now = Date.now();
-    if (state.phase === 'game_over') return { state };
-
-    if (action.type === 'peek_ready' && state.phase === 'word_peek') {
-      const peekedIds = state.peekedIds.includes(actorId)
-        ? state.peekedIds
-        : [...state.peekedIds, actorId];
-      if (peekedIds.length >= state.seatOrder.length) {
-        return {
-          state: startClueRound({ ...state, peekedIds }, now),
-          sfx: 'cardFlip',
-        };
+    if (!state.seatOrder.includes(actorId)) return { state };
+    const raw = action as Raw;
+    switch (raw.type) {
+      case 'ready': {
+        if (state.phase !== 'word_peek' || state.readyIds.includes(actorId)) return { state };
+        const next = { ...state, readyIds: [...state.readyIds, actorId] };
+        const everyone = next.readyIds.length === state.seatOrder.length;
+        return everyone ? startFirstRound(next, now) : { state: next, sfx: 'buttonTap' };
       }
-      return { state: { ...state, peekedIds }, sfx: 'buttonTap' };
+      case 'submit_clue':
+      case 'spoken_clue':
+        return takeClue(state, actorId, raw, now);
+      case 'ready_to_vote':
+        return takeReadyToVote(state, actorId, raw, seats, now);
+      case 'start_vote': {
+        if (state.phase !== 'discussion') return { state };
+        const isHost = seats.some((s) => s.id === actorId && s.isHost);
+        return isHost ? startVote(state, now) : refuse(state, '只有房主可以', 'Only the host can do that');
+      }
+      case 'cast_vote':
+        return takeVote(state, actorId, raw, now);
+      case 'guess_word':
+        return takeGuess(state, actorId, raw, now);
+      default:
+        return { state };
     }
-
-    if (action.type === 'submit_clue' && state.phase === 'clue_round') {
-      if (actorId !== state.currentSpeakerId) {
-        return { state, error: 'Not your speaking turn' };
-      }
-      const cleanClue = action.clue.trim().slice(0, 40) || '已口头描述';
-      const clues: UndercoverClueRecord[] = [
-        ...state.clues,
-        {
-          round: state.round,
-          playerId: actorId,
-          clue: cleanClue,
-          isPk: state.pkIds !== null,
-        },
-      ];
-      if (state.clueQueue.length > 0) {
-        return {
-          state: {
-            ...state,
-            clues,
-            currentSpeakerId: state.clueQueue[0],
-            clueQueue: state.clueQueue.slice(1),
-            phaseDeadline: now + state.options.clueSeconds * 1000,
-          },
-          sfx: 'buttonTap',
-        };
-      }
-      return {
-        state: {
-          ...state,
-          clues,
-          currentSpeakerId: null,
-          phase: 'vote_round',
-          votes: {},
-          phaseDeadline: now + 25_000,
-        },
-        voiceClip: 'undercover_vote',
-        sfx: 'gavelBang',
-      };
-    }
-
-    if (action.type === 'cast_vote' && state.phase === 'vote_round') {
-      if (!state.aliveIds.includes(actorId)) return { state };
-      const validPool = state.pkIds ?? state.aliveIds;
-      if (!validPool.includes(action.targetId) || action.targetId === actorId) {
-        return { state, error: 'Invalid vote target' };
-      }
-      const votes = { ...state.votes, [actorId]: action.targetId };
-      if (Object.keys(votes).length < state.aliveIds.length) {
-        return { state: { ...state, votes }, sfx: 'buttonTap' };
-      }
-      return finalizeVotes({ ...state, votes }, now);
-    }
-
-    if (action.type === 'next_round' && state.phase === 'elimination_reveal') {
-      return {
-        state: startClueRound({ ...state, round: state.round + 1 }, now),
-        sfx: 'cardSlide',
-      };
-    }
-
-    return { state };
   },
 
   onTick(state, now) {
-    if (!state.phaseDeadline || now < state.phaseDeadline || state.phase === 'game_over') {
-      return null;
-    }
-    if (state.phase === 'clue_round' && state.currentSpeakerId) {
-      return this.applyAction(
-        state,
-        state.currentSpeakerId,
-        { type: 'submit_clue', clue: '已口头描述' },
-        [],
-      );
-    }
-    if (state.phase === 'vote_round') {
-      const votes = { ...state.votes };
-      const pool = state.pkIds ?? state.aliveIds;
-      for (const id of state.aliveIds) {
-        if (!votes[id]) {
-          votes[id] = pool.find((t) => t !== id) ?? pool[0];
-        }
-      }
-      return finalizeVotes({ ...state, votes }, now);
-    }
-    if (state.phase === 'elimination_reveal') {
-      return {
-        state: startClueRound({ ...state, round: state.round + 1 }, now),
-        sfx: 'cardSlide',
-      };
-    }
-    return null;
+    if (!state.phaseDeadline || now < state.phaseDeadline) return null;
+    return moveOn(state, now);
   },
 
-  forceSkipCurrent(state) {
-    const now = Date.now();
-    if (state.phase === 'word_peek') {
-      return {
-        state: startClueRound({ ...state, peekedIds: [...state.seatOrder] }, now),
-      };
-    }
-    return this.onTick?.({ ...state, phaseDeadline: now - 1 }, now, []) ?? { state };
-  },
+  forceSkipCurrent: (state) => moveOn(state, Date.now()),
 
-  projectPublic(state): UndercoverPublicState {
-    const remainingThreatCount = state.aliveIds.filter(
-      (id) => state.roles[id] === 'undercover' || state.roles[id] === 'blank',
-    ).length;
+  shiftDeadlines: (state, deltaMs) => ({
+    ...state,
+    turnStartedAt: state.turnStartedAt + deltaMs,
+    phaseDeadline: state.phaseDeadline && state.phaseDeadline + deltaMs,
+  }),
 
-    const revealedIdentities =
-      state.phase === 'game_over'
-        ? Object.fromEntries(
-            state.seatOrder.map((id) => {
-              const role = state.roles[id];
-              const word =
-                role === 'civilian'
-                  ? `${state.civilianWord.zh} / ${state.civilianWord.en}`
-                  : role === 'undercover'
-                    ? `${state.undercoverWord.zh} / ${state.undercoverWord.en}`
-                    : '白板 / Blank';
-              const wordObj =
-                role === 'civilian'
-                  ? state.civilianWord
-                  : role === 'undercover'
-                    ? state.undercoverWord
-                    : null;
-              return [id, { role, word, wordObj }];
-            }),
-          )
-        : undefined;
-
+  projectPublic(state) {
+    const voting = state.phase === 'vote_round';
+    const { guess } = state;
+    const showGuess = guess && (guess.result === 'right' || state.phase === 'game_over');
+    const count = (role: UndercoverRole) => state.seatOrder.filter((id) => state.roles[id] === role).length;
     return {
       phase: state.phase,
+      phaseDeadline: state.phaseDeadline,
       round: state.round,
-      category: state.category,
+      lastRound: state.lastRound,
+      categoryId: state.categoryId,
+      hidden: { undercover: count('undercover'), blank: count('blank') },
+      seatOrder: state.seatOrder,
       aliveIds: state.aliveIds,
-      eliminatedIds: state.eliminatedIds,
-      peekedIds: state.peekedIds,
-      clueQueue: state.clueQueue,
+      eliminated: state.eliminated,
+      readyIds: state.readyIds,
+      speakerIds: state.speakerIds,
       currentSpeakerId: state.currentSpeakerId,
       clues: state.clues,
-      votedIds: Object.keys(state.votes),
+      readyToVoteIds: state.readyToVoteIds,
       pkIds: state.pkIds,
-      remainingThreatCount,
-      voteHistory: state.voteHistory ?? [],
-      lastEliminated: state.lastEliminated,
-      winner: state.winner,
-      revealedIdentities,
-      civilianWord:
-        state.phase === 'game_over'
-          ? `${state.civilianWord.zh} (${state.civilianWord.en})`
-          : undefined,
-      undercoverWord:
-        state.phase === 'game_over'
-          ? `${state.undercoverWord.zh} (${state.undercoverWord.en})`
-          : undefined,
-      civilianWordObj:
-        state.phase === 'game_over' ? state.civilianWord : undefined,
-      undercoverWordObj:
-        state.phase === 'game_over' ? state.undercoverWord : undefined,
-      phaseDeadline: state.phaseDeadline,
+      voterIds: voting ? voters(state) : [],
+      candidateIds: voting ? candidates(state) : [],
+      votedIds: voting ? Object.keys(state.votes) : [],
+      ballots: state.ballots,
+      guess: guess && { playerId: guess.playerId, result: guess.result, ...(showGuess ? { text: guess.text } : {}) },
+      result: state.result,
     };
   },
 
-  projectPrivate(state, playerId): UndercoverPrivateState {
-    const role = state.roles[playerId] ?? 'civilian';
-    const secretWord =
-      role === 'civilian'
-        ? `${state.civilianWord.zh} · ${state.civilianWord.en}`
-        : role === 'undercover'
-          ? `${state.undercoverWord.zh} · ${state.undercoverWord.en}`
-          : null;
-    const secretWordObj =
-      role === 'civilian'
-        ? state.civilianWord
-        : role === 'undercover'
-          ? state.undercoverWord
-          : null;
-
+  projectPrivate(state, playerId) {
+    const word = wordOf(state, playerId);
     return {
       playerId,
-      role,
-      secretWord,
-      secretWordObj,
-      alive: state.aliveIds.includes(playerId),
-      hasPeeked: state.peekedIds.includes(playerId),
-      isMyTurnToClue:
-        state.phase === 'clue_round' && state.currentSpeakerId === playerId,
-      hasVoted: Boolean(state.votes[playerId]),
+      word: word && onCard(word),
+      myVote: state.phase === 'vote_round' ? (state.votes[playerId] ?? null) : null,
+      myGuess: state.guess?.playerId === playerId && state.guess.text ? state.guess.text : null,
     };
   },
 
-  computeBotAction(state, botId) {
-    if (state.phase === 'word_peek' && !state.peekedIds.includes(botId)) {
-      return { type: 'peek_ready' };
+  botPaceMs(state) {
+    switch (state.phase) {
+      case 'word_peek':
+        return [1_500, 4_000];
+      case 'discussion':
+        return [9_000, 15_000];
+      case 'vote_round':
+        return [3_000, 10_000];
+      case 'blank_guess':
+        return [7_000, 12_000];
+      default:
+        return [700, 1_350];
     }
-    if (state.phase === 'clue_round' && state.currentSpeakerId === botId) {
-      const role = state.roles[botId];
-      const catKey = role === 'blank' ? 'blank' : resolveCategoryId(state);
-      const pool = BOT_CLUE_BANK[catKey] ?? BOT_CLUE_BANK.blank;
-      const usedClues = new Set(state.clues.map((c) => c.clue));
-      const fresh = pool.filter((hint) => !usedClues.has(hint));
-      const candidates =
-        fresh.length > 0
-          ? fresh
-          : BOT_CLUE_BANK.blank.filter((hint) => !usedClues.has(hint));
-      const clue =
-        candidates.length > 0
-          ? candidates[Math.floor(Math.random() * candidates.length)]
-          : `印象挺深的 · Clue #${state.clues.length + 1}`;
-      return {
-        type: 'submit_clue',
-        clue,
-      };
+  },
+
+  computeBotAction(state, botId, seats) {
+    const pub = () => this.projectPublic(state);
+    const priv = () => this.projectPrivate(state, botId);
+    switch (state.phase) {
+      case 'word_peek':
+        return state.readyIds.includes(botId) ? null : { type: 'ready' };
+      case 'clue_round':
+        if (state.currentSpeakerId !== botId || Date.now() < state.turnStartedAt + BOT_CLUE_MS) return null;
+        return {
+          type: 'submit_clue',
+          turn: state.clues.length,
+          clue: chooseClue(pub(), priv(), state.language),
+        };
+      case 'discussion': {
+        const mayAsk = discussionIds(state.aliveIds, seats).includes(botId);
+        return mayAsk && !state.readyToVoteIds.includes(botId) ? { type: 'ready_to_vote', ready: true } : null;
+      }
+      case 'vote_round':
+        if (!voters(state).includes(botId) || state.votes[botId]) return null;
+        return { type: 'cast_vote', ballot: state.ballots.length, targetId: chooseVote(pub(), priv()) };
+      case 'blank_guess':
+        if (state.guess?.playerId !== botId) return null;
+        return { type: 'guess_word', guess: chooseGuess(pub(), priv(), state.language) };
+      default:
+        return null;
     }
-    if (
-      state.phase === 'vote_round' &&
-      state.aliveIds.includes(botId) &&
-      !state.votes[botId]
-    ) {
-      const pool = (state.pkIds ?? state.aliveIds).filter((id) => id !== botId);
-      if (pool.length === 0) return null;
-      return {
-        type: 'cast_vote',
-        targetId: pool[Math.floor(Math.random() * pool.length)],
-      };
-    }
-    return null;
   },
 };
+

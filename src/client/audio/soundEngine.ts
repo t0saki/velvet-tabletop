@@ -1,4 +1,4 @@
-import type { Language } from '../../shared/types.js';
+import type { Language, RoomPublicState } from '../../shared/types.js';
 import { VOICE_CLIP_CATALOG, type VoiceRolePreset } from '../../shared/voiceClips.js';
 
 export type SfxName =
@@ -18,200 +18,246 @@ export type SfxName =
   | 'cashRegister'
   | 'shutterClick';
 
+/** A tenth of a second of silence: iOS lets an element play later only if a tap started it once. */
+const SILENCE =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+const BGM_VOLUME = 0.22;
+const BGM_DUCKED = 0.07;
+const VOICE_VOLUME = 0.95;
+/** Voice lines older than this are history, not news (after a reload or a late join). */
+const FRESH_VOICE_MS = 4_000;
+
+type Channel = 'sfx' | 'bgm' | 'voice';
+type Settings = Record<Channel, boolean>;
+
+function loadSettings(): Settings {
+  const defaults: Settings = { sfx: true, bgm: true, voice: true };
+  try {
+    return { ...defaults, ...JSON.parse(localStorage.getItem('vt_sound') ?? '{}') };
+  } catch {
+    return defaults;
+  }
+}
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private unlocked = false;
-  private sfxEnabled = true;
-  private bgmEnabled = true;
-  private voiceEnabled = true;
-  private bgmAudio: HTMLAudioElement | null = null;
-  private currentBgmUrl: string | null = null;
-  private voiceAudio: HTMLAudioElement | null = null;
-  private lastVoiceSeq = 0;
-  private lastSfxSeq = 0;
+  private settings = loadSettings();
+  private bgm: HTMLAudioElement | null = null;
+  private voice: HTMLAudioElement | null = null;
+  private bgmUrl: string | null = null;
+  private bgmWanted = false;
+  private voiceDone: (() => void) | null = null;
+  private room: { code: string; voiceSeq: number; sfxSeq: number } | null = null;
+  private quiet = false;
   private listeners = new Set<() => void>();
+  private snapshot = { unlocked: false, ...this.settings };
 
-  public subscribe(fn: () => void): () => void {
-    this.listeners.add(fn);
-    return () => this.listeners.delete(fn);
+  constructor() {
+    if (typeof document === 'undefined') return;
+    // The first tap anywhere turns sound on; nobody has to look for a button.
+    const onTap = () => this.unlock();
+    document.addEventListener('click', onTap, { capture: true });
+    document.addEventListener('visibilitychange', () => this.refreshBgm());
   }
 
+  public subscribe = (fn: () => void): (() => void) => {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  };
+
+  public getSnapshot = () => this.snapshot;
+
   private notify() {
+    this.snapshot = { unlocked: this.unlocked, ...this.settings };
     this.listeners.forEach((fn) => fn());
   }
 
-  public isUnlocked(): boolean {
-    return this.unlocked;
+  public setEnabled(channel: Channel, on: boolean): void {
+    this.settings = { ...this.settings, [channel]: on };
+    try {
+      localStorage.setItem('vt_sound', JSON.stringify(this.settings));
+    } catch {
+      // Not remembered in private mode
+    }
+    if (channel === 'voice' && !on) this.stopVoice();
+    this.refreshBgm();
+    this.notify();
   }
 
-  public getSettings() {
-    return {
-      unlocked: this.unlocked,
-      sfxEnabled: this.sfxEnabled,
-      bgmEnabled: this.bgmEnabled,
-      voiceEnabled: this.voiceEnabled,
+  /** Must run inside a tap. Safe to call again. */
+  public unlock(): void {
+    if (typeof window === 'undefined') return;
+    const Ctor =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!this.ctx && Ctor) this.ctx = new Ctor();
+    // iOS suspends the context again after a call or a screen lock.
+    if (this.ctx && this.ctx.state !== 'running') void this.ctx.resume().catch(() => {});
+    if (this.unlocked) return;
+    this.unlocked = true;
+
+    this.voice = new Audio(SILENCE);
+    void this.voice.play().catch(() => {});
+    this.bgm = new Audio(SILENCE);
+    this.bgm.loop = true;
+    void this.bgm.play().catch(() => {});
+    this.refreshBgm();
+    this.notify();
+  }
+
+  // ---------------------------------------------------------------- room
+
+  /** Call with every snapshot before it is shown, so entering a room replays nothing old. */
+  public enterRoom(room: RoomPublicState): void {
+    if (this.room?.code === room.roomCode) return;
+    const clip = room.activeVoiceClip;
+    const fresh = clip && room.serverTime - clip.ts < FRESH_VOICE_MS;
+    this.room = {
+      code: room.roomCode,
+      voiceSeq: clip ? (fresh ? clip.seq - 1 : clip.seq) : 0,
+      sfxSeq: room.lastSfx?.seq ?? 0,
     };
   }
 
-  public setSfxEnabled(val: boolean) {
-    this.sfxEnabled = val;
-    this.notify();
+  public leaveRoom(): void {
+    this.room = null;
+    this.stopBgm();
+    this.stopVoice();
   }
 
-  public setBgmEnabled(val: boolean) {
-    this.bgmEnabled = val;
-    if (!val && this.bgmAudio) {
-      this.bgmAudio.pause();
-    } else if (val && this.bgmAudio && this.unlocked) {
-      this.bgmAudio.play().catch(() => {});
+  /** Play whatever is new in this snapshot, if this device speaks for the table. */
+  public followRoom(room: RoomPublicState, speaks: boolean): void {
+    const seen = this.room;
+    if (!seen || seen.code !== room.roomCode) return;
+    const clip = room.activeVoiceClip;
+    if (clip && clip.seq > seen.voiceSeq) {
+      seen.voiceSeq = clip.seq;
+      if (speaks) this.playClip(clip.clipKey, room.language);
     }
-    this.notify();
+    const sfx = room.lastSfx;
+    if (sfx && sfx.seq > seen.sfxSeq) {
+      seen.sfxSeq = sfx.seq;
+      if (speaks) this.playSfx(sfx.name as SfxName);
+    }
   }
 
-  public setVoiceEnabled(val: boolean) {
-    this.voiceEnabled = val;
-    if (!val && this.voiceAudio) {
-      this.voiceAudio.pause();
-    }
-    this.notify();
+  /**
+   * While on, taps make no sound and no vibration on this phone. Used whenever a noise would
+   * tell the table who is acting, such as at night in Werewolf.
+   */
+  public setQuiet(on: boolean): void {
+    this.quiet = on;
   }
 
-  public unlock(): void {
-    if (typeof window === 'undefined') return;
-    if (!this.ctx) {
-      const Ctor =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (Ctor) {
-        this.ctx = new Ctor();
-      }
-    }
-    if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
-    }
-    this.unlocked = true;
-    if (this.bgmEnabled && this.bgmAudio && this.bgmAudio.paused) {
-      this.bgmAudio.play().catch(() => {});
-    }
-    this.notify();
-  }
+  // ---------------------------------------------------------------- music
 
-  public syncBgm(trackUrl: string, shouldPlayOnThisDevice: boolean): void {
-    if (typeof window === 'undefined') return;
-    if (!shouldPlayOnThisDevice || !this.bgmEnabled) {
-      if (this.bgmAudio && !this.bgmAudio.paused) {
-        this.bgmAudio.pause();
-      }
-      return;
-    }
-
-    if (this.currentBgmUrl !== trackUrl) {
-      if (this.bgmAudio) {
-        this.bgmAudio.pause();
-      }
-      this.currentBgmUrl = trackUrl;
-      const audio = new Audio(trackUrl);
-      audio.loop = true;
-      audio.volume = 0.22;
-      this.bgmAudio = audio;
-      if (this.unlocked) {
-        audio.play().catch(() => {});
-      }
-    } else if (this.bgmAudio && this.bgmAudio.paused && this.unlocked) {
-      this.bgmAudio.play().catch(() => {});
-    }
+  public playBgm(url: string): void {
+    this.bgmUrl = url;
+    this.bgmWanted = true;
+    this.refreshBgm();
   }
 
   public stopBgm(): void {
-    if (this.bgmAudio) {
-      this.bgmAudio.pause();
-    }
+    this.bgmWanted = false;
+    this.refreshBgm();
   }
 
-  public playVoiceIfNew(
-    clipKey: string | undefined,
-    seq: number | undefined,
-    lang: Language,
-    shouldAnnounceOnDevice: boolean,
-  ): void {
-    if (!clipKey || !seq || seq <= this.lastVoiceSeq) return;
-    this.lastVoiceSeq = seq;
-
-    if (!shouldAnnounceOnDevice || !this.voiceEnabled) return;
-
-    const url = `/audio/voices/${lang}/${clipKey}.mp3`;
-    if (this.voiceAudio) {
-      this.voiceAudio.pause();
+  private refreshBgm(): void {
+    const el = this.bgm;
+    if (!el) return;
+    const on =
+      this.bgmWanted && this.settings.bgm && this.bgmUrl && document.visibilityState === 'visible';
+    if (!on || !this.bgmUrl) {
+      el.pause();
+      return;
     }
-    // Duck BGM gently during speech
-    if (this.bgmAudio) this.bgmAudio.volume = 0.08;
+    if (!el.src.endsWith(this.bgmUrl)) el.src = this.bgmUrl;
+    el.volume = this.voiceDone ? BGM_DUCKED : BGM_VOLUME;
+    if (el.paused) void el.play().catch(() => {});
+  }
 
-    const audio = new Audio(url);
-    audio.volume = 0.92;
-    this.voiceAudio = audio;
-    audio.onended = () => {
-      if (this.bgmAudio) this.bgmAudio.volume = 0.22;
-    };
-    audio.onerror = () => {
-      if (this.bgmAudio) this.bgmAudio.volume = 0.22;
-      this.fallbackBrowserTts(clipKey, lang);
-    };
-    audio.play().catch(() => {
-      if (this.bgmAudio) this.bgmAudio.volume = 0.22;
+  // ---------------------------------------------------------------- voice
+
+  private playClip(clipKey: string, lang: Language): void {
+    const entry = VOICE_CLIP_CATALOG.find((c) => c.key === clipKey);
+    const spoken = entry && (lang === 'zh' ? entry.zhText : entry.enText);
+    void this.speakUrl(`/audio/voices/${lang}/${clipKey}.mp3`).catch(() => {
+      if (spoken) this.speakWithBrowser(spoken, lang);
     });
   }
 
-  private fallbackBrowserTts(clipKey: string, lang: Language): void {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    const entry = VOICE_CLIP_CATALOG.find((c) => c.key === clipKey);
-    if (!entry) return;
-    this.speakBrowserText(lang === 'zh' ? entry.zhText : entry.enText, lang);
+  private stopVoice(): void {
+    this.voice?.pause();
+    window.speechSynthesis?.cancel();
+    this.voiceDone?.();
   }
 
-  private speakBrowserText(text: string, lang: Language): void {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  /** Resolves when the line ends or is replaced; rejects when it cannot be played. */
+  private speakUrl(url: string): Promise<void> {
+    const el = this.voice;
+    if (!el || !this.settings.voice) return Promise.resolve();
+    this.stopVoice();
+    return new Promise((resolve, reject) => {
+      const finish = (then: () => void) => {
+        if (this.voiceDone !== done) return;
+        this.voiceDone = null;
+        el.onended = null;
+        el.onerror = null;
+        this.refreshBgm();
+        then();
+      };
+      const done = () => finish(resolve);
+      this.voiceDone = done;
+      el.onended = done;
+      el.onerror = () => finish(() => reject(new Error(`cannot play ${url}`)));
+      el.src = url;
+      el.volume = VOICE_VOLUME;
+      this.refreshBgm();
+      el.play().catch((err: DOMException) => {
+        // AbortError means a newer line took over, which already settled this one.
+        if (err.name !== 'AbortError') finish(() => reject(err));
+      });
+    });
+  }
+
+  private speakWithBrowser(text: string, lang: Language): void {
+    if (!this.settings.voice || !('speechSynthesis' in window)) return;
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = lang === 'zh' ? 'zh-CN' : 'en-US';
     window.speechSynthesis.cancel();
     window.speechSynthesis.speak(utter);
   }
 
+  /** Read out text made during play, such as a guess in the sketch exhibition. */
   public async speakDynamicLine(
     text: string,
     lang: Language,
     role: VoiceRolePreset,
-    shouldAnnounceOnDevice: boolean,
+    speaks: boolean,
   ): Promise<void> {
-    const clean = text.trim().slice(0, 88);
-    if (!clean || !shouldAnnounceOnDevice || !this.voiceEnabled || !this.unlocked) return;
-
+    const line = [...text.trim()].slice(0, 80).join('');
+    if (!line || !speaks || !this.settings.voice || !this.unlocked) return;
+    let url: string | null = null;
     try {
       const res = await fetch('/api/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: clean, lang, role }),
+        body: JSON.stringify({ text: line, lang, role }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const blob = await res.blob();
-      const objUrl = URL.createObjectURL(blob);
-      if (this.voiceAudio) this.voiceAudio.pause();
-      if (this.bgmAudio) this.bgmAudio.volume = 0.08;
-      const audio = new Audio(objUrl);
-      audio.volume = 0.92;
-      this.voiceAudio = audio;
-      audio.onended = () => {
-        URL.revokeObjectURL(objUrl);
-        if (this.bgmAudio) this.bgmAudio.volume = 0.22;
-      };
-      await audio.play();
+      url = URL.createObjectURL(await res.blob());
+      await this.speakUrl(url);
     } catch {
-      if (this.bgmAudio) this.bgmAudio.volume = 0.22;
-      this.speakBrowserText(clean, lang);
+      this.speakWithBrowser(line, lang);
+    } finally {
+      if (url) URL.revokeObjectURL(url);
     }
   }
 
   public haptic(ms = 12): void {
-    if (!this.sfxEnabled || typeof navigator === 'undefined') return;
+    if (!this.settings.sfx || this.quiet || typeof navigator === 'undefined') return;
     try {
       navigator.vibrate?.(ms);
     } catch {
@@ -219,15 +265,8 @@ class SoundEngine {
     }
   }
 
-  public playServerSfxIfNew(name: string | undefined, seq: number | undefined): void {
-    if (!name || !seq || seq <= this.lastSfxSeq) return;
-    this.lastSfxSeq = seq;
-    this.playSfx(name as SfxName);
-  }
-
   public playSfx(name: SfxName): void {
-    if (!this.sfxEnabled || typeof window === 'undefined') return;
-    if (!this.ctx) this.unlock();
+    if (!this.settings.sfx || this.quiet) return;
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
 
