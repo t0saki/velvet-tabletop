@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.VelvetTv" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/velvet_bg</item>
+        <item name="android:colorBackground">@color/velvet_bg</item>
+        <item name="colorPrimary">@color/velvet_gold</item>
+        <item name="colorAccent">@color/velvet_gold</item>
+        <item name="android:windowFullscreen">true</item>
+    </style>
+
+    <style name="Theme.VelvetTv.Dialog" parent="Theme.AppCompat.Dialog.Alert">
+        <item name="colorAccent">@color/velvet_gold</item>
+        <item name="android:windowBackground">@color/velvet_surface</item>
+    </style>
+</resources>

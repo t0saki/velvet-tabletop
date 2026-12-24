@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="velvet_bg">#0B0D13</color>
+    <color name="velvet_surface">#171C28</color>
+    <color name="velvet_gold">#E5C16A</color>
+    <color name="velvet_text">#F5F2EB</color>
+</resources>

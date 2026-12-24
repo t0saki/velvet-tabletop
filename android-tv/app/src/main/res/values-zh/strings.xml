@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">天鹅绒桌游盒</string>
+    <string name="error_title">无法连接到天鹅绒桌游盒</string>
+    <string name="error_detail_fmt">地址：%1$s（错误码 %2$d）</string>
+    <string name="action_retry">重试</string>
+    <string name="action_connect">连接</string>
+    <string name="menu_home">返回首页</string>
+    <string name="menu_reload">刷新页面</string>
+    <string name="menu_cursor_on">开启遥控指针</string>
+    <string name="menu_cursor_off">关闭遥控指针</string>
+    <string name="menu_set_url">设置服务器地址</string>
+    <string name="menu_exit">退出应用</string>
+    <string name="toast_cursor_on">已开启遥控指针（按返回键关闭）</string>
+    <string name="toast_cursor_off">已关闭遥控指针</string>
+    <string name="toast_url_empty">请输入服务器地址</string>
+    <string name="dialog_url_title">天鹅绒桌游盒服务器地址</string>
+    <string name="dialog_url_message">输入你部署的 Velvet Tabletop 地址（例如 http://192.168.1.20:3210/?mode=tv）</string>
+    <string name="url_hint">https://example.com/?mode=tv</string>
+</resources>
