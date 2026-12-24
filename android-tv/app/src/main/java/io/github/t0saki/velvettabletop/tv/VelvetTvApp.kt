@@ -24,9 +24,9 @@ class VelvetTvApp : Application() {
         private fun createRuntime(appContext: Context): GeckoRuntime {
             val dm = appContext.resources.displayMetrics
             val longEdge = max(dm.widthPixels, dm.heightPixels)
-            // Target ~1280px CSS width so responsive lg: (>=1024px) TV layout activates
-            // cleanly on both 1080p (1.5x) and 4K (3.0x) screens.
-            val targetDensity = (longEdge / 1280f).coerceAtLeast(1.0f)
+            // Target ~1440px CSS width (1440x810 on 1080p) so both the full wide lg: layout
+            // and the primary "Use as TV" button fit above the fold without scrolling.
+            val targetDensity = (longEdge / 1440f).coerceAtLeast(1.0f)
 
             val settings = GeckoRuntimeSettings.Builder()
                 .javaScriptEnabled(true)

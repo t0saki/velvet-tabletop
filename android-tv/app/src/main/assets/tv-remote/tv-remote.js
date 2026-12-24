@@ -7,10 +7,10 @@
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = `
-      :focus, :focus-visible {
+      .vt-tv-focus, :focus-visible {
         outline: 3px solid #f5d37a !important;
         outline-offset: 3px !important;
-        box-shadow: 0 0 0 6px rgba(245, 211, 122, 0.28) !important;
+        box-shadow: 0 0 0 6px rgba(245, 211, 122, 0.32) !important;
       }
     `;
     (document.head || document.documentElement).appendChild(style);
@@ -25,6 +25,19 @@
     '[role="button"]:not([aria-disabled="true"])',
     '[tabindex="0"]',
   ].join(',');
+
+  let currentEl = null;
+  let userMoved = false;
+
+  function isTextInput(el) {
+    if (!el) return false;
+    if (el.tagName === 'TEXTAREA') return true;
+    if (el.tagName === 'INPUT') {
+      const t = (el.type || 'text').toLowerCase();
+      return !['button', 'submit', 'checkbox', 'radio'].includes(t);
+    }
+    return false;
+  }
 
   function isVisible(el) {
     if (!el || !el.isConnected) return false;
@@ -44,20 +57,62 @@
     return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
   }
 
-  function findNext(current, direction) {
-    const list = getFocusable();
-    if (list.length === 0) return null;
-    if (!current || !list.includes(current)) {
-      return pickPreferredDefault(list);
+  function findTvStageButton(list) {
+    return (
+      list.find((el) => {
+        if (el.tagName !== 'BUTTON') return false;
+        const text = (el.textContent || '').trim();
+        return text.includes('大屏') && !text.includes('加入');
+      }) ||
+      list.find((el) => {
+        if (el.tagName !== 'BUTTON') return false;
+        const text = (el.textContent || '').trim();
+        return /\btv\b|big screen|stage/i.test(text);
+      }) ||
+      null
+    );
+  }
+
+  function setHighlight(el) {
+    if (currentEl && currentEl !== el) {
+      currentEl.classList.remove('vt-tv-focus');
+    }
+    currentEl = el;
+    if (!el) return;
+    el.classList.add('vt-tv-focus');
+
+    // Avoid calling native .focus() on text inputs while browsing so Android TV IME
+    // doesn't pop up unexpectedly; pressing OK/Enter will focus the input to type.
+    if (!isTextInput(el)) {
+      if (document.activeElement && isTextInput(document.activeElement)) {
+        document.activeElement.blur();
+      }
+      el.focus({ preventScroll: true });
+    } else if (document.activeElement && document.activeElement !== el) {
+      document.activeElement.blur();
     }
 
-    const from = current.getBoundingClientRect();
+    try {
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+    } catch (_) {
+      el.scrollIntoView();
+    }
+  }
+
+  function findNext(fromEl, direction) {
+    const list = getFocusable();
+    if (list.length === 0) return null;
+    if (!fromEl || !list.includes(fromEl)) {
+      return findTvStageButton(list) || list[0];
+    }
+
+    const from = fromEl.getBoundingClientRect();
     const fc = centerOf(from);
     let best = null;
     let bestScore = Infinity;
 
     for (const candidate of list) {
-      if (candidate === current) continue;
+      if (candidate === fromEl) continue;
       const to = candidate.getBoundingClientRect();
       const tc = centerOf(to);
       const dx = tc.x - fc.x;
@@ -93,36 +148,24 @@
     return best;
   }
 
-  function pickPreferredDefault(list) {
-    // Prefer the "这台当大屏" / "Use as TV" button on Velvet Tabletop's home screen.
-    const tvBtn = list.find((el) => {
-      if (el.tagName !== 'BUTTON') return false;
-      const text = (el.textContent || '').trim();
-      return text.includes('大屏') || /tv|stage/i.test(text);
-    });
-    return tvBtn || list[0] || null;
-  }
-
-  function focusElement(el) {
-    if (!el) return;
-    el.focus({ preventScroll: false });
-    try {
-      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
-    } catch (_) {
-      el.scrollIntoView();
-    }
-  }
-
   function ensureInitialFocus() {
-    const active = document.activeElement;
-    if (active && active !== document.body && active !== document.documentElement && isVisible(active)) {
+    const list = getFocusable();
+    if (list.length === 0) return;
+
+    // Before the user presses any remote key, keep promoting focus to the TV Stage button
+    // once Socket.IO connects and enables it.
+    const tvBtn = findTvStageButton(list);
+    if (!userMoved && tvBtn) {
+      if (currentEl !== tvBtn) {
+        setHighlight(tvBtn);
+      }
       return;
     }
-    const list = getFocusable();
-    const preferred = pickPreferredDefault(list);
-    if (preferred) {
-      focusElement(preferred);
+
+    if (currentEl && currentEl.isConnected && isVisible(currentEl) && !currentEl.disabled) {
+      return;
     }
+    setHighlight(tvBtn || list[0]);
   }
 
   document.addEventListener(
@@ -130,23 +173,18 @@
     (e) => {
       const key = e.key;
       if (key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight') {
+        // If user is actively editing a text input, let Left/Right move the caret.
         const active = document.activeElement;
-        const isTextInput =
-          active &&
-          (active.tagName === 'TEXTAREA' ||
-            (active.tagName === 'INPUT' &&
-              !['button', 'submit', 'checkbox', 'radio'].includes((active.type || '').toLowerCase())));
-
-        // Allow Left/Right inside a non-empty text input; still allow Up/Down to escape it.
-        if (isTextInput && (key === 'ArrowLeft' || key === 'ArrowRight') && active.value.length > 0) {
+        if (isTextInput(active) && (key === 'ArrowLeft' || key === 'ArrowRight') && active.value.length > 0) {
           return;
         }
 
-        const next = findNext(active, key);
+        userMoved = true;
+        const next = findNext(currentEl, key);
         if (next) {
           e.preventDefault();
           e.stopPropagation();
-          focusElement(next);
+          setHighlight(next);
         } else if (key === 'ArrowDown') {
           window.scrollBy({ top: 240, behavior: 'smooth' });
         } else if (key === 'ArrowUp') {
@@ -156,22 +194,40 @@
       }
 
       if (key === 'Enter') {
-        const active = document.activeElement;
-        if (active && active.getAttribute('role') === 'button' && active.tagName !== 'BUTTON') {
+        if (!currentEl || !currentEl.isConnected) {
+          ensureInitialFocus();
+          return;
+        }
+        userMoved = true;
+        if (isTextInput(currentEl)) {
+          if (document.activeElement !== currentEl) {
+            e.preventDefault();
+            e.stopPropagation();
+            currentEl.focus();
+          }
+          return;
+        }
+        // Trigger click explicitly if native focus wasn't on a <button>.
+        if (document.activeElement !== currentEl || currentEl.tagName !== 'BUTTON') {
           e.preventDefault();
-          active.click();
+          e.stopPropagation();
+          currentEl.click();
         }
       }
     },
     true,
   );
 
-  // Auto-focus once React renders the home screen.
   let focusTimer = null;
   const observer = new MutationObserver(() => {
     if (focusTimer) clearTimeout(focusTimer);
-    focusTimer = setTimeout(ensureInitialFocus, 250);
+    focusTimer = setTimeout(ensureInitialFocus, 200);
   });
-  observer.observe(document.documentElement, { childList: true, subtree: true });
-  setTimeout(ensureInitialFocus, 400);
+  observer.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['disabled', 'class'],
+  });
+  setTimeout(ensureInitialFocus, 300);
 })();
