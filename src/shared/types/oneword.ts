@@ -3,6 +3,8 @@ import type { LocalizedText } from './common.js';
 /** A secret word with every other name it goes by. */
 export interface OnewordAnswer extends LocalizedText {
   also: string[];
+  /** A key of ONEWORD_CATEGORIES. Writers are told only when the match mixes several. */
+  categoryId?: string;
 }
 
 export interface OnewordClue {

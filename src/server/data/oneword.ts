@@ -1,8 +1,11 @@
 import type { LocalizedText } from '../../shared/types/common.js';
 import type { Language } from '../../shared/types.js';
 import type { OnewordAnswer } from '../../shared/types/oneword.js';
+import { ONEWORD_PACKS } from './onewordPacks/index.js';
 
 export interface OnewordEntry extends OnewordAnswer {
+  /** A key of ONEWORD_CATEGORIES. */
+  categoryId: string;
   /** What an AI player may write, the most obvious first. */
   clues: LocalizedText[];
 }
@@ -11,11 +14,12 @@ export interface OnewordEntry extends OnewordAnswer {
  * Chinese/other names | English/other names | clues, most obvious first: a Chinese and an English
  * word for the same idea, or for another one where that says more in the language.
  *
- * Answers are things that children and grandparents both know. Clues use the same few words for
- * the same idea (红色, 水果, 甜): AI writers then collide now and then, and an AI guesser can mix
- * up two answers that share them.
+ * These are the everyday answers: things that children and grandparents both know. The themed
+ * lists in onewordPacks hold what a fan or a student of the subject knows. Clues use the same few
+ * words for the same idea (红色, 水果, 甜): AI writers then collide now and then, and an AI
+ * guesser can mix up two answers that share them.
  */
-const LINES = `
+const CLASSIC = `
 苹果 | Apple | 红色 red, 牛顿 Newton, 白雪公主 Snow-White, 手机 phone, 甜 fruit, 脆 crunchy, 派 pie, 医生 doctor, 树 tree
 香蕉 | Banana | 黄色 yellow, 猴子 monkey, 剥皮 peel, 弯 curved, 滑倒 slip, 水果 fruit, 热带 tropical, 船 boat, 奶昔 smoothie
 西瓜 | Watermelon | 夏天 summer, 绿色 green, 籽 seeds, 红色 red, 水果 fruit, 圆 round, 勺子 spoon, 条纹 stripes, 解渴 juicy
@@ -301,11 +305,12 @@ const LINES = `
 石头/岩石 | Stone/Rock | 硬 hard, 剪刀 scissors, 山 mountain, 重 heavy, 灰色 grey, 孙悟空 pebble, 河 river, 扔 throw, 红楼梦 sculpture
 `;
 
-function parse(line: string): OnewordEntry {
+function parse(line: string, categoryId: string): OnewordEntry {
   const [zhNames, enNames, clues] = line.split(' | ');
   const [zh, ...zhAlso] = zhNames.split('/');
   const [en, ...enAlso] = enNames.split('/');
   return {
+    categoryId,
     zh,
     en,
     also: [...zhAlso, ...enAlso],
@@ -316,10 +321,20 @@ function parse(line: string): OnewordEntry {
   };
 }
 
-export const ONEWORDS: readonly OnewordEntry[] = LINES.trim().split('\n').map(parse);
+export const ONEWORDS: readonly OnewordEntry[] = Object.entries({ classic: CLASSIC, ...ONEWORD_PACKS }).flatMap(
+  ([categoryId, lines]) =>
+    lines
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => parse(line, categoryId)),
+);
 
 /** Treats that have no English name most guests would know. */
 const CHINESE_ONLY = new Set(['糖葫芦', '粽子', '汤圆']);
 
-export const wordsFor = (language: Language) =>
-  language === 'zh' ? ONEWORDS : ONEWORDS.filter(({ zh }) => !CHINESE_ONLY.has(zh));
+/** The words a room may get: those of its categories, as far as they work in its language. */
+export const wordsFor = (language: Language, categories: readonly string[]) =>
+  ONEWORDS.filter(
+    ({ zh, categoryId }) => categories.includes(categoryId) && (language === 'zh' || !CHINESE_ONLY.has(zh)),
+  );

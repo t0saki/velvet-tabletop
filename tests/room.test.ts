@@ -131,6 +131,19 @@ describe('hostile or broken clients', () => {
       allowRebuy: false,
     });
   });
+
+  it('takes any number of choices where an option allows several, but never none', async () => {
+    const { host, code } = await table();
+    const categories = () => party.room(code).gameOptions.categories;
+    await host.device.send('room:selectGame', { gameId: 'oneword' });
+    expect(categories()).toEqual(['classic']);
+    await host.device.send('room:updateOptions', { categories: ['cs', 'acg', 'cs'] });
+    expect(categories()).toEqual(['acg', 'cs']);
+    for (const junk of [[], ['acg', 'nope'], 'acg', null, [['acg']], { 0: 'acg', length: 1 }]) {
+      await host.device.send('room:updateOptions', { categories: junk });
+      expect(categories()).toEqual(['acg', 'cs']);
+    }
+  });
 });
 
 describe('leaving and coming back', () => {
@@ -477,8 +490,10 @@ describe('game definitions', () => {
     expect([def.minPlayers, def.maxPlayers]).toEqual([entry.minPlayers, entry.maxPlayers]);
     for (const spec of GAME_OPTIONS[id]) {
       const value = def.defaultOptions[spec.key];
-      if (spec.kind === 'toggle') expect(typeof value, spec.key).toBe('boolean');
-      else expect(spec.choices.map((c) => c.value), spec.key).toContain(value);
+      const allowed = spec.kind === 'toggle' ? [true, false] : spec.choices.map((c) => c.value);
+      const chosen = spec.kind === 'multi' ? (value as unknown[]) : [value];
+      expect(chosen.length, spec.key).toBeGreaterThan(0);
+      for (const one of chosen) expect(allowed, spec.key).toContain(one);
     }
   });
 });

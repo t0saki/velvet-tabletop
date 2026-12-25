@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bestMoments } from '../src/client/games/oneword/text.js';
-import { ONEWORDS } from '../src/server/data/oneword.js';
+import { ONEWORDS, wordsFor } from '../src/server/data/oneword.js';
 import { onewordGame, type OnewordState } from '../src/server/games/oneword.js';
 import { shiftGameDeadlines } from '../src/server/games/engine.js';
 import { seedRandom } from '../src/server/lib/random.js';
+import { ONEWORD_CATEGORIES } from '../src/shared/options/oneword.js';
 import { clueProblem, guessMatches, sameWord, type OnewordAnswer, type OnewordRound } from '../src/shared/types/oneword.js';
 import type { PlayerSeat } from '../src/shared/types.js';
 import { makeSeats, simulate } from './helpers/simulate.js';
@@ -80,14 +81,81 @@ describe('words', () => {
     }
   });
 
-  it('gives no two answers the same name', () => {
+  it('gives no two answers of a category the same name', () => {
+    // Across categories a second name may recur: Mouse is right for 老鼠 and for 鼠标.
     const owner = new Map<string, string>();
-    for (const { zh, en, also } of ONEWORDS) {
-      for (const name of [zh, en, ...also].map((n) => n.toLowerCase())) {
+    for (const { categoryId, zh, en, also } of ONEWORDS) {
+      for (const name of [zh, en, ...also].map((n) => `${categoryId} ${n.toLowerCase()}`)) {
         expect(owner.get(name) ?? en, name).toBe(en);
         owner.set(name, en);
       }
     }
+  });
+});
+
+describe('categories', () => {
+  const mixed = (seats: PlayerSeat[], categories: string[], rounds = 13) =>
+    game.createInitialState(seats, { ...game.defaultOptions, categories, rounds }).state;
+
+  it('has enough words in every category for several long matches, in both languages', () => {
+    for (const entry of ONEWORDS) expect(Object.keys(ONEWORD_CATEGORIES), entry.en).toContain(entry.categoryId);
+    for (const id of Object.keys(ONEWORD_CATEGORIES)) {
+      for (const language of ['zh', 'en'] as const) {
+        expect(wordsFor(language, [id]).length, `${id} ${language}`).toBeGreaterThanOrEqual(45);
+      }
+    }
+  });
+
+  it('plays the everyday words unless the host chooses otherwise', () => {
+    const { deck } = game.createInitialState(table(4), game.defaultOptions).state;
+    expect(new Set(deck.map((word) => word.categoryId))).toEqual(new Set(['classic']));
+  });
+
+  it('takes the words of a match from the chosen categories only', () => {
+    for (const seed of [1, 2, 3]) {
+      const undo = seedRandom(seed);
+      const { deck } = mixed(table(4), ['acg', 'cs']);
+      undo();
+      expect(deck).toHaveLength(13);
+      for (const word of deck) expect(['acg', 'cs'], word.zh).toContain(word.categoryId);
+    }
+  });
+
+  it('tells the writers where a word is from when the match mixes categories, and never the guesser', () => {
+    const seats = table(4);
+    const one = mixed(seats, ['physics']);
+    const two = mixed(seats, ['physics', 'chem']);
+    expect(game.projectPrivate(one, one.writerIds[0]).word).toEqual({ ...one.deck[0], categoryId: undefined });
+    expect(game.projectPrivate(two, two.writerIds[0]).word).toEqual(two.deck[0]);
+    expect(two.deck[0].categoryId).toMatch(/physics|chem/);
+    expect(game.projectPrivate(two, two.guesserId)).toEqual({ playerId: two.guesserId });
+    expect(JSON.stringify(game.projectPublic(two))).not.toContain('categoryId');
+  });
+
+  it('lets an AI guesser think of the words in play only', () => {
+    const seats = table(1, 4);
+    const guessIn = (categories: string[]) => {
+      const start = mixed(seats, categories, 7);
+      const s = atGuess({ ...start, deck: start.deck.map(() => APPLE) }, ['竹子', '四川', '黑白', '国宝'], seats);
+      const undo = seedRandom(5);
+      const action = game.computeBotAction(s, s.guesserId, seats);
+      undo();
+      return action;
+    };
+    expect(guessIn(['classic', 'cs'])).toEqual({ type: 'guess', text: '熊猫' });
+    expect(guessIn(['cs'])).not.toEqual({ type: 'guess', text: '熊猫' });
+  });
+
+  it('carries on a match that began before there were categories', () => {
+    const seats = table(1, 4);
+    const start = begin(seats);
+    const { categories: _, ...options } = start.options;
+    const old = { ...start, options } as OnewordState;
+    expect(game.projectPrivate(old, old.writerIds[0]).word).toEqual(APPLE);
+    const s = atGuess(old, ['竹子', '四川', '黑白', '国宝'], seats);
+    const undo = seedRandom(5);
+    expect(game.computeBotAction(s, s.guesserId, seats)).toEqual({ type: 'guess', text: '熊猫' });
+    undo();
   });
 });
 
@@ -463,7 +531,7 @@ describe('the match', () => {
     [13, 60, 90],
   ])('follows the options: %i rounds, %i s to write, %i s to guess', (rounds, clueSeconds, guessSeconds) => {
     const seats = table(4);
-    let s = game.createInitialState(seats, { rounds, clueSeconds, guessSeconds }).state;
+    let s = game.createInitialState(seats, { ...game.defaultOptions, rounds, clueSeconds, guessSeconds }).state;
     const left = () => (s.phaseDeadline! - Date.now()) / 1_000;
     expect(left()).toBe(clueSeconds * 1.5);
     s = pass({ ...s, deck: s.deck.map(() => APPLE) }, seats).state;

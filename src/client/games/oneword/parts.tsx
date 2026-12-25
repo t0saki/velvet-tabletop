@@ -1,5 +1,6 @@
 import React from 'react';
 import { Check, Minus, X } from 'lucide-react';
+import { ONEWORD_CATEGORIES } from '../../../shared/options/oneword.js';
 import type { LocalizedText } from '../../../shared/types/common.js';
 import type { OnewordOutcome, OnewordPrivateState, OnewordPublicState } from '../../../shared/types/oneword.js';
 import type { PlayerSeat } from '../../../shared/types.js';
@@ -10,17 +11,24 @@ import { T } from './text.js';
 
 export type OnewordProps = GameViewProps<OnewordPublicState, OnewordPrivateState>;
 
-/** The word in this guest's language, with the other one below it: clues may be in either. */
-export const BothLanguages: React.FC<{ word: LocalizedText; className: string; subClassName: string }> = ({
-  word,
-  className,
-  subClassName,
-}) => {
+/**
+ * The word in this guest's language, with the other one below it: clues may be in either. A word
+ * that comes with its category says so, for 栈 is hard to place among fruit and film stars.
+ */
+export const BothLanguages: React.FC<{
+  word: LocalizedText & { categoryId?: string };
+  className: string;
+  subClassName: string;
+}> = ({ word, className, subClassName }) => {
   const { lang } = useI18n();
+  // Git and NASA are the same in both.
+  const other = word[lang === 'zh' ? 'en' : 'zh'];
+  const category = word.categoryId === undefined ? undefined : ONEWORD_CATEGORIES[word.categoryId];
   return (
     <>
       <span className={`block font-black text-gold-soft ${className}`}>{word[lang]}</span>
-      <span className={`block text-slate-300 ${subClassName}`}>{word[lang === 'zh' ? 'en' : 'zh']}</span>
+      {other !== word[lang] && <span className={`block text-slate-300 ${subClassName}`}>{other}</span>}
+      {category && <span className="mt-1 block text-xs font-bold text-gold-soft/70">{category[lang]}</span>}
     </>
   );
 };

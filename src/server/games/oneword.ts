@@ -14,6 +14,7 @@ import {
   type OnewordPublicState,
   type OnewordRound,
 } from '../../shared/types/oneword.js';
+import { ONEWORD_DEFAULT_CATEGORIES } from '../../shared/options/oneword.js';
 import { wordsFor } from '../data/oneword.js';
 import { toSimplified } from '../lib/hanzi.js';
 import { guessFrom, isSlipOf, thinkOfClue } from '../data/onewordBots.js';
@@ -35,6 +36,8 @@ const JUDGE_MS = 15_000;
 const RESULT_MS = 16_000;
 
 interface OnewordOptions {
+  /** Keys of ONEWORD_CATEGORIES: where the words come from. */
+  categories: string[];
   rounds: number;
   clueSeconds: number;
   guessSeconds: number;
@@ -132,14 +135,22 @@ const isRight = (guess: string, word: OnewordAnswer) => guessMatches(toSimplifie
 // ------------------------------------------------------------------ rounds
 
 /** New words first, then the ones this room has not seen for the longest time. */
-function drawWords(count: number, language: Language, usedContent: readonly string[]): OnewordAnswer[] {
+function drawWords(
+  count: number,
+  language: Language,
+  categories: readonly string[],
+  usedContent: readonly string[],
+): OnewordAnswer[] {
   const lastSeen = new Map(usedContent.map((id, at) => [id, at]));
   const seenAt = ({ en }: OnewordAnswer) => lastSeen.get(en) ?? -1;
-  return shuffle(wordsFor(language))
+  return shuffle(wordsFor(language, categories))
     .sort((a, b) => seenAt(a) - seenAt(b))
     .slice(0, count)
-    .map(({ zh, en, also }) => ({ zh, en, also }));
+    .map(({ zh, en, also, categoryId }) => ({ zh, en, also, categoryId }));
 }
+
+/** A match that began before there were categories played the everyday words. */
+const categoriesOf = (state: OnewordState) => state.options.categories ?? ONEWORD_DEFAULT_CATEGORIES;
 
 const wordOf = (state: OnewordState): OnewordAnswer => state.deck[state.history.length];
 
@@ -452,7 +463,8 @@ function computeBotAction(state: OnewordState, botId: string): OnewordAction | n
     case 'guess': {
       if (botId !== state.guesserId) return null;
       const visible = state.clues.filter((clue) => !clue.cancelled).map((clue) => clue.text);
-      const text = guessFrom(visible, state.language, state.history.map((round) => round.answer));
+      const played = state.history.map((round) => round.answer);
+      const text = guessFrom(visible, state.language, played, categoriesOf(state));
       return text ? { type: 'guess', text } : { type: 'pass' };
     }
     case 'judge':
@@ -506,9 +518,11 @@ function projectPrivate(state: OnewordState, playerId: string): OnewordPrivateSt
   const roundOver = state.phase === 'result' || state.phase === 'game_over';
   if (playerId === state.guesserId || roundOver) return { playerId };
   const markedBy = (clue: number) => state.writerIds.filter((id) => state.marks[id]?.includes(clue));
+  const { categoryId, ...word } = wordOf(state);
   return {
     playerId,
-    word: wordOf(state),
+    // With one category everybody knows where the word is from; in a mix 栈 needs saying.
+    word: categoriesOf(state).length > 1 ? { ...word, categoryId } : word,
     mine: state.written[playerId],
     clues: state.phase === 'write' ? undefined : state.clues.map((clue, i) => ({ ...clue, markedBy: markedBy(i) })),
     myVote: state.votes[playerId],
@@ -525,7 +539,7 @@ export const onewordGame: GameDefinition<
   id: 'oneword',
   minPlayers: 3,
   maxPlayers: 10,
-  defaultOptions: { rounds: 10, clueSeconds: 45, guessSeconds: 60 },
+  defaultOptions: { categories: ONEWORD_DEFAULT_CATEGORIES, rounds: 10, clueSeconds: 45, guessSeconds: 60 },
 
   createInitialState(seats, options, context?: MatchContext) {
     const language = context?.language ?? 'zh';
@@ -533,7 +547,7 @@ export const onewordGame: GameDefinition<
       options,
       language,
       phase: 'write',
-      deck: drawWords(options.rounds, language, context?.usedContent ?? []),
+      deck: drawWords(options.rounds, language, options.categories, context?.usedContent ?? []),
       order: guessingOrder(seats),
       guesserId: '',
       writerIds: [],

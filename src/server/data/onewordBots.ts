@@ -51,13 +51,17 @@ const ideas: Idea[] = ONEWORDS.flatMap((entry) =>
   }),
 );
 
-const byName = new Map(ONEWORDS.flatMap((entry) => [entry.zh, entry.en, ...entry.also].map((name) => [wordKey(name), entry])));
+/** Every word a name may stand for: Mouse is an animal in one category and a device in another. */
+const byName = new Map<string, OnewordEntry[]>();
+for (const entry of ONEWORDS) {
+  for (const key of [entry.zh, entry.en, ...entry.also].map(wordKey)) byName.set(key, [...(byName.get(key) ?? []), entry]);
+}
 ideas.push(
-  ...ideas.flatMap(({ key, entry }) => {
-    const hinted = byName.get(key);
-    if (!hinted) return [];
-    return [entry.zh, entry.en].map((name) => ({ key: wordKey(name), entry: hinted, strength: REVERSE_WEIGHT }));
-  }),
+  ...ideas.flatMap(({ key, entry }) =>
+    (byName.get(key) ?? []).flatMap((hinted) =>
+      [entry.zh, entry.en].map((name) => ({ key: wordKey(name), entry: hinted, strength: REVERSE_WEIGHT })),
+    ),
+  ),
 );
 
 const ideasByForm = new Map<string, Idea[]>();
@@ -71,27 +75,43 @@ function isRelated(a: string, b: string): boolean {
   return short.length >= (/^[a-z]+$/.test(short) ? 4 : 2) && long.includes(short);
 }
 
-/** How strongly a clue points at each word; a clue that fits many words says little about any. */
-function evidence(clue: string): Map<OnewordEntry, number> {
+/**
+ * How strongly a clue points at each word in play; a clue that fits many of them says little
+ * about any.
+ */
+function evidence(clue: string, categories: readonly string[]): Map<OnewordEntry, number> {
   const key = wordKey(clue);
-  const exact = formsOf(key).flatMap((form) => ideasByForm.get(form) ?? []);
+  const inPlay = ({ entry }: Idea) => categories.includes(entry.categoryId);
+  const exact = formsOf(key)
+    .flatMap((form) => ideasByForm.get(form) ?? [])
+    .filter(inPlay);
+  const fitting = exact.length > 0 ? exact : ideas.filter((idea) => inPlay(idea) && isRelated(key, idea.key));
   const weight = exact.length > 0 ? 1 : RELATED_WEIGHT;
   const found = new Map<OnewordEntry, number>();
-  for (const { entry, strength } of exact.length > 0 ? exact : ideas.filter((idea) => isRelated(key, idea.key))) {
+  for (const { entry, strength } of fitting) {
     found.set(entry, Math.max(found.get(entry) ?? 0, strength * weight));
   }
-  const rarity = Math.log(ONEWORDS.length / Math.max(1, found.size));
+  const words = ONEWORDS.filter(({ categoryId }) => categories.includes(categoryId)).length;
+  const rarity = Math.log(words / Math.max(1, found.size));
   for (const [entry, strength] of found) found.set(entry, strength * rarity);
   return found;
 }
 
-/** What an AI guesser makes of the clues on the table, or null when it would rather pass. */
-export function guessFrom(clues: string[], lang: Language, alreadyPlayed: LocalizedText[]): string | null {
+/**
+ * What an AI guesser makes of the clues on the table, or null when it would rather pass. Like
+ * everybody at the table it knows which categories the words come from.
+ */
+export function guessFrom(
+  clues: string[],
+  lang: Language,
+  alreadyPlayed: LocalizedText[],
+  categories: readonly string[],
+): string | null {
   const total = new Map<OnewordEntry, number>();
   const readable = clues.map(toSimplified);
   for (const clue of readable) {
     if (randomInt(MISSED_ONE_IN) === 0) continue;
-    for (const [entry, points] of evidence(clue)) total.set(entry, (total.get(entry) ?? 0) + points);
+    for (const [entry, points] of evidence(clue, categories)) total.set(entry, (total.get(entry) ?? 0) + points);
   }
   const best = [...total]
     .filter(([entry, points]) => points >= ENOUGH_EVIDENCE && !alreadyPlayed.some((a) => a.en === entry.en))

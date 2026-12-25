@@ -431,6 +431,33 @@ const OptionRow: React.FC<{
       </button>
     );
   }
+  if (spec.kind === 'multi') {
+    const chosen = Array.isArray(value) ? (value as string[]) : [];
+    const toggle = (choice: string) => {
+      const next = chosen.includes(choice) ? chosen.filter((c) => c !== choice) : [...chosen, choice];
+      if (next.length > 0) onChange(next);
+    };
+    return (
+      <div role="group" aria-label={pick(spec.label)} className="py-3 text-sm text-slate-200">
+        <p className="mb-2.5">{pick(spec.label)}</p>
+        <div className="flex flex-wrap gap-2">
+          {spec.choices.map((c) => (
+            <button
+              key={c.value}
+              type="button"
+              aria-pressed={chosen.includes(c.value)}
+              onClick={() => toggle(c.value)}
+              className={`min-h-10 rounded-full px-3.5 text-sm font-bold ${
+                chosen.includes(c.value) ? 'bg-gold text-ink' : 'bg-white/8 text-slate-200'
+              }`}
+            >
+              {pick(c.label)}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
   return (
     <label className="flex min-h-12 items-center justify-between gap-4 py-2 text-sm text-slate-200">
       {pick(spec.label)}
