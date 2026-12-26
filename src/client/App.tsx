@@ -110,6 +110,10 @@ const Notice: React.FC<{ tone: 'amber' | 'sky' | 'indigo'; children: React.React
   );
 };
 
+/** Games you win or lose together say so in their result, and give points for a brave try as well. */
+const isSharedDefeat = (game: unknown) =>
+  (game as { result?: { won?: boolean } | null } | null)?.result?.won === false;
+
 const RoomScreen: React.FC<{
   conn: RoomConnection;
   room: NonNullable<RoomConnection['room']>;
@@ -134,6 +138,7 @@ const RoomScreen: React.FC<{
   }, [speaks, inMatch, game.bgmTrack]);
 
   const points = room.seats.reduce((sum, seat) => sum + seat.score, 0);
+  const lostTogether = isSharedDefeat(room.gamePublic);
   const last = useRef({ phase, points });
   useEffect(() => {
     // Only when a match ends in front of us and somebody won something, not when a finished one
@@ -141,7 +146,7 @@ const RoomScreen: React.FC<{
     const before = last.current;
     last.current = { phase, points };
     if (phase !== 'game_over' || before.phase === phase || !before.phase) return;
-    if (points <= before.points) return;
+    if (points <= before.points || lostTogether) return;
     void confetti({
       particleCount: isTv ? 180 : 80,
       spread: 80,
@@ -149,7 +154,7 @@ const RoomScreen: React.FC<{
       disableForReducedMotion: true,
       colors: ['#d4af37', '#f3e09f', '#f5f2eb', game.accentColor],
     });
-  }, [phase, points, isTv, game.accentColor]);
+  }, [phase, points, lostTogether, isTv, game.accentColor]);
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -216,7 +221,7 @@ const RoomScreen: React.FC<{
         {you?.role === 'spectator' && (
           <Notice tone="sky">
             <Eye className="h-4 w-4 shrink-0" />
-            {t('spectating')}
+            {you.noSeatNext ? t('tableFull', { max: game.maxPlayers }) : t('spectating')}
           </Notice>
         )}
         {inMatch && mySeat?.botTakeover && (

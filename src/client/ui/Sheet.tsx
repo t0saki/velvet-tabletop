@@ -10,7 +10,9 @@ export const Sheet: React.FC<{
   title: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
-}> = ({ open, onClose, title, children, footer }) => {
+  /** For long lists: uses the width of a TV or a laptop. */
+  wide?: boolean;
+}> = ({ open, onClose, title, children, footer, wide = false }) => {
   const { t } = useI18n();
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
@@ -46,7 +48,9 @@ export const Sheet: React.FC<{
         aria-label={title}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="animate-sheet-in flex max-h-[88dvh] w-full max-w-lg flex-col rounded-t-3xl border border-gold/30 bg-panel shadow-2xl outline-none sm:rounded-3xl"
+        className={`animate-sheet-in flex max-h-[88dvh] w-full flex-col rounded-t-3xl border border-gold/30 bg-panel shadow-2xl outline-none sm:rounded-3xl ${
+          wide ? 'max-w-lg sm:max-w-3xl xl:max-w-6xl' : 'max-w-lg'
+        }`}
       >
         <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
           <h2 className="title-display text-lg text-gold-soft">{title}</h2>
@@ -54,7 +58,7 @@ export const Sheet: React.FC<{
             type="button"
             aria-label={t('close')}
             onClick={onClose}
-            className="flex h-10 w-10 items-center justify-center rounded-full text-slate-300 hover:bg-white/10"
+            className="-mr-2 flex h-11 w-11 items-center justify-center rounded-full text-slate-300 hover:bg-white/10"
           >
             <X className="h-5 w-5" />
           </button>

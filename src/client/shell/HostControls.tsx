@@ -10,7 +10,7 @@ const row =
   'flex min-h-12 w-full items-center gap-3 rounded-xl border border-white/12 bg-white/5 px-4 text-left text-sm font-semibold text-slate-100';
 
 const removeButton =
-  'flex h-10 min-w-10 items-center justify-center rounded-lg bg-rose-500/20 px-2 text-xs text-rose-200';
+  'flex h-11 min-w-11 items-center justify-center rounded-lg bg-rose-500/20 px-2 text-xs text-rose-200';
 
 export const HostControls: React.FC<{
   room: RoomPublicState;
@@ -33,7 +33,7 @@ export const HostControls: React.FC<{
         type="button"
         onClick={() => setOpen(true)}
         aria-label={t('hostControls')}
-        className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-gold/50 bg-gold/15 px-3 text-xs font-bold text-gold-soft"
+        className="inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border border-gold/50 bg-gold/15 px-3 text-xs font-bold text-gold-soft"
       >
         <Crown className="h-4 w-4" />
         <span className="hidden sm:inline">{t('hostControls')}</span>
@@ -85,7 +85,7 @@ export const HostControls: React.FC<{
                           type="button"
                           aria-label={seat.botTakeover ? t('cancelTakeover') : t('botTakeover')}
                           onClick={() => onSend('room:toggleBotTakeover', { playerId: seat.id })}
-                          className={`flex h-10 w-10 items-center justify-center rounded-lg ${
+                          className={`flex h-11 w-11 items-center justify-center rounded-lg ${
                             seat.botTakeover ? 'bg-indigo-500 text-white' : 'bg-white/10 text-slate-200'
                           }`}
                         >
@@ -99,7 +99,7 @@ export const HostControls: React.FC<{
                           onSend('room:transferHost', { playerId: seat.id });
                           setOpen(false);
                         }}
-                        className="flex h-10 min-w-10 items-center justify-center rounded-lg bg-white/10 px-2 text-xs text-amber-200"
+                        className="flex h-11 min-w-11 items-center justify-center rounded-lg bg-white/10 px-2 text-xs text-amber-200"
                       >
                         <Crown className="h-4 w-4" />
                       </ConfirmButton>

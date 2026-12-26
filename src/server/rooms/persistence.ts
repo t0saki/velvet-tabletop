@@ -44,6 +44,7 @@ export class RoomSnapshotStore {
           // The match stands still until somebody is back.
           frozenAt: r.status === 'playing' ? (r.frozenAt ?? data.savedAt) : undefined,
           hostOfflineSince: undefined,
+          played: r.played ?? {},
           faults: 0,
         }));
     } catch (err) {

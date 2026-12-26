@@ -32,6 +32,7 @@ import {
   everyoneAway,
   gameOf,
   handOverToGuests,
+  matchCapacity,
   migrateHostIfGone,
   phaseOf,
   planRoster,
@@ -170,9 +171,12 @@ export class RoomManager {
         this.privateStateOf(room, seat),
       );
     }
+    if (room.waiting.length === 0) return;
+    const next = planRoster(room, matchCapacity(room));
     for (const guest of room.waiting) {
       if (!guest.socketId) continue;
-      send(guest.socketId, { role: 'spectator', playerId: guest.id, canControl: false }, null);
+      const noSeatNext = next.waiting.includes(guest);
+      send(guest.socketId, { role: 'spectator', playerId: guest.id, canControl: false, noSeatNext }, null);
     }
   }
 
@@ -318,7 +322,7 @@ export class RoomManager {
     const now = Date.now();
     if (room.status === 'playing' && now - (room.matchStartedAt ?? 0) < RESTART_GUARD_MS) return OK;
     const def = gameOf(room);
-    const roster = planRoster(room, Math.min(MAX_SEATS, def.maxPlayers));
+    const roster = planRoster(room, matchCapacity(room));
     const count = roster.seats.length;
     if (count < def.minPlayers) return fail('TOO_FEW_PLAYERS');
     if (count > def.maxPlayers) return fail('TOO_MANY_PLAYERS');
@@ -332,6 +336,7 @@ export class RoomManager {
     room.status = 'playing';
     room.matchId += 1;
     room.matchStartedAt = now;
+    room.played = { ...room.played, [room.selectedGameId]: (room.played[room.selectedGameId] ?? 0) + 1 };
     room.pausedAt = undefined;
     room.frozenAt = undefined;
     room.botReadyAt = {};
@@ -517,6 +522,7 @@ export class RoomManager {
         voiceSeq: 0,
         sfxSeq: 0,
         botReadyAt: {},
+        played: {},
         usedContent: {},
         faults: 0,
         lastActivityAt: Date.now(),
@@ -792,6 +798,7 @@ export class RoomManager {
 
     asHost('room:resetScores', (room) => {
       for (const s of room.seats) s.score = 0;
+      room.played = {};
       return OK;
     });
   }

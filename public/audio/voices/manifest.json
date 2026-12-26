@@ -211,6 +211,22 @@
     "zh": "/audio/voices/zh/codewords_sapphire_wins.mp3",
     "en": "/audio/voices/en/codewords_sapphire_wins.mp3"
   },
+  "oneword_start": {
+    "zh": "/audio/voices/zh/oneword_start.mp3",
+    "en": "/audio/voices/en/oneword_start.mp3"
+  },
+  "oneword_clues": {
+    "zh": "/audio/voices/zh/oneword_clues.mp3",
+    "en": "/audio/voices/en/oneword_clues.mp3"
+  },
+  "oneword_correct": {
+    "zh": "/audio/voices/zh/oneword_correct.mp3",
+    "en": "/audio/voices/en/oneword_correct.mp3"
+  },
+  "oneword_wrong": {
+    "zh": "/audio/voices/zh/oneword_wrong.mp3",
+    "en": "/audio/voices/en/oneword_wrong.mp3"
+  },
   "guandan_start": {
     "zh": "/audio/voices/zh/guandan_start.mp3",
     "en": "/audio/voices/en/guandan_start.mp3"
@@ -231,20 +247,220 @@
     "zh": "/audio/voices/zh/guandan_blue_wins.mp3",
     "en": "/audio/voices/en/guandan_blue_wins.mp3"
   },
-  "oneword_start": {
-    "zh": "/audio/voices/zh/oneword_start.mp3",
-    "en": "/audio/voices/en/oneword_start.mp3"
+  "intrigue_start": {
+    "zh": "/audio/voices/zh/intrigue_start.mp3",
+    "en": "/audio/voices/en/intrigue_start.mp3"
   },
-  "oneword_clues": {
-    "zh": "/audio/voices/zh/oneword_clues.mp3",
-    "en": "/audio/voices/en/oneword_clues.mp3"
+  "intrigue_challenge": {
+    "zh": "/audio/voices/zh/intrigue_challenge.mp3",
+    "en": "/audio/voices/en/intrigue_challenge.mp3"
   },
-  "oneword_correct": {
-    "zh": "/audio/voices/zh/oneword_correct.mp3",
-    "en": "/audio/voices/en/oneword_correct.mp3"
+  "intrigue_out": {
+    "zh": "/audio/voices/zh/intrigue_out.mp3",
+    "en": "/audio/voices/en/intrigue_out.mp3"
   },
-  "oneword_wrong": {
-    "zh": "/audio/voices/zh/oneword_wrong.mp3",
-    "en": "/audio/voices/en/oneword_wrong.mp3"
+  "intrigue_final_two": {
+    "zh": "/audio/voices/zh/intrigue_final_two.mp3",
+    "en": "/audio/voices/en/intrigue_final_two.mp3"
+  },
+  "intrigue_winner": {
+    "zh": "/audio/voices/zh/intrigue_winner.mp3",
+    "en": "/audio/voices/en/intrigue_winner.mp3"
+  },
+  "onenight_night": {
+    "zh": "/audio/voices/zh/onenight_night.mp3",
+    "en": "/audio/voices/en/onenight_night.mp3"
+  },
+  "onenight_dawn": {
+    "zh": "/audio/voices/zh/onenight_dawn.mp3",
+    "en": "/audio/voices/en/onenight_dawn.mp3"
+  },
+  "onenight_vote": {
+    "zh": "/audio/voices/zh/onenight_vote.mp3",
+    "en": "/audio/voices/en/onenight_vote.mp3"
+  },
+  "onenight_village": {
+    "zh": "/audio/voices/zh/onenight_village.mp3",
+    "en": "/audio/voices/en/onenight_village.mp3"
+  },
+  "onenight_wolves": {
+    "zh": "/audio/voices/zh/onenight_wolves.mp3",
+    "en": "/audio/voices/en/onenight_wolves.mp3"
+  },
+  "dreams_start": {
+    "zh": "/audio/voices/zh/dreams_start.mp3",
+    "en": "/audio/voices/en/dreams_start.mp3"
+  },
+  "dreams_show": {
+    "zh": "/audio/voices/zh/dreams_show.mp3",
+    "en": "/audio/voices/en/dreams_show.mp3"
+  },
+  "dreams_reveal": {
+    "zh": "/audio/voices/zh/dreams_reveal.mp3",
+    "en": "/audio/voices/en/dreams_reveal.mp3"
+  },
+  "dreams_end": {
+    "zh": "/audio/voices/zh/dreams_end.mp3",
+    "en": "/audio/voices/en/dreams_end.mp3"
+  },
+  "dial_start": {
+    "zh": "/audio/voices/zh/dial_start.mp3",
+    "en": "/audio/voices/en/dial_start.mp3"
+  },
+  "dial_reveal": {
+    "zh": "/audio/voices/zh/dial_reveal.mp3",
+    "en": "/audio/voices/en/dial_reveal.mp3"
+  },
+  "dial_bullseye": {
+    "zh": "/audio/voices/zh/dial_bullseye.mp3",
+    "en": "/audio/voices/en/dial_bullseye.mp3"
+  },
+  "dial_nobody": {
+    "zh": "/audio/voices/zh/dial_nobody.mp3",
+    "en": "/audio/voices/en/dial_nobody.mp3"
+  },
+  "dial_end": {
+    "zh": "/audio/voices/zh/dial_end.mp3",
+    "en": "/audio/voices/en/dial_end.mp3"
+  },
+  "lifts_start": {
+    "zh": "/audio/voices/zh/lifts_start.mp3",
+    "en": "/audio/voices/en/lifts_start.mp3"
+  },
+  "lifts_last": {
+    "zh": "/audio/voices/zh/lifts_last.mp3",
+    "en": "/audio/voices/en/lifts_last.mp3"
+  },
+  "lifts_deal_over": {
+    "zh": "/audio/voices/zh/lifts_deal_over.mp3",
+    "en": "/audio/voices/en/lifts_deal_over.mp3"
+  },
+  "lifts_end": {
+    "zh": "/audio/voices/zh/lifts_end.mp3",
+    "en": "/audio/voices/en/lifts_end.mp3"
+  },
+  "vault_start": {
+    "zh": "/audio/voices/zh/vault_start.mp3",
+    "en": "/audio/voices/en/vault_start.mp3"
+  },
+  "vault_collapse": {
+    "zh": "/audio/voices/zh/vault_collapse.mp3",
+    "en": "/audio/voices/en/vault_collapse.mp3"
+  },
+  "vault_last": {
+    "zh": "/audio/voices/zh/vault_last.mp3",
+    "en": "/audio/voices/en/vault_last.mp3"
+  },
+  "vault_winner": {
+    "zh": "/audio/voices/zh/vault_winner.mp3",
+    "en": "/audio/voices/en/vault_winner.mp3"
+  },
+  "derby_start": {
+    "zh": "/audio/voices/zh/derby_start.mp3",
+    "en": "/audio/voices/en/derby_start.mp3"
+  },
+  "derby_leg": {
+    "zh": "/audio/voices/zh/derby_leg.mp3",
+    "en": "/audio/voices/en/derby_leg.mp3"
+  },
+  "derby_finish": {
+    "zh": "/audio/voices/zh/derby_finish.mp3",
+    "en": "/audio/voices/en/derby_finish.mp3"
+  },
+  "derby_finale": {
+    "zh": "/audio/voices/zh/derby_finale.mp3",
+    "en": "/audio/voices/en/derby_finale.mp3"
+  },
+  "derby_winner": {
+    "zh": "/audio/voices/zh/derby_winner.mp3",
+    "en": "/audio/voices/en/derby_winner.mp3"
+  },
+  "kaiju_start": {
+    "zh": "/audio/voices/zh/kaiju_start.mp3",
+    "en": "/audio/voices/en/kaiju_start.mp3"
+  },
+  "kaiju_knockout": {
+    "zh": "/audio/voices/zh/kaiju_knockout.mp3",
+    "en": "/audio/voices/en/kaiju_knockout.mp3"
+  },
+  "kaiju_close": {
+    "zh": "/audio/voices/zh/kaiju_close.mp3",
+    "en": "/audio/voices/en/kaiju_close.mp3"
+  },
+  "kaiju_last_round": {
+    "zh": "/audio/voices/zh/kaiju_last_round.mp3",
+    "en": "/audio/voices/en/kaiju_last_round.mp3"
+  },
+  "kaiju_winner": {
+    "zh": "/audio/voices/zh/kaiju_winner.mp3",
+    "en": "/audio/voices/en/kaiju_winner.mp3"
+  },
+  "isles_start": {
+    "zh": "/audio/voices/zh/isles_start.mp3",
+    "en": "/audio/voices/en/isles_start.mp3"
+  },
+  "isles_pirate": {
+    "zh": "/audio/voices/zh/isles_pirate.mp3",
+    "en": "/audio/voices/en/isles_pirate.mp3"
+  },
+  "isles_close": {
+    "zh": "/audio/voices/zh/isles_close.mp3",
+    "en": "/audio/voices/en/isles_close.mp3"
+  },
+  "isles_winner": {
+    "zh": "/audio/voices/zh/isles_winner.mp3",
+    "en": "/audio/voices/en/isles_winner.mp3"
+  },
+  "jewels_open": {
+    "zh": "/audio/voices/zh/jewels_open.mp3",
+    "en": "/audio/voices/en/jewels_open.mp3"
+  },
+  "jewels_guest": {
+    "zh": "/audio/voices/zh/jewels_guest.mp3",
+    "en": "/audio/voices/en/jewels_guest.mp3"
+  },
+  "jewels_last_round": {
+    "zh": "/audio/voices/zh/jewels_last_round.mp3",
+    "en": "/audio/voices/en/jewels_last_round.mp3"
+  },
+  "jewels_winner": {
+    "zh": "/audio/voices/zh/jewels_winner.mp3",
+    "en": "/audio/voices/en/jewels_winner.mp3"
+  },
+  "lastcard_start": {
+    "zh": "/audio/voices/zh/lastcard_start.mp3",
+    "en": "/audio/voices/en/lastcard_start.mp3"
+  },
+  "lastcard_call": {
+    "zh": "/audio/voices/zh/lastcard_call.mp3",
+    "en": "/audio/voices/en/lastcard_call.mp3"
+  },
+  "lastcard_caught": {
+    "zh": "/audio/voices/zh/lastcard_caught.mp3",
+    "en": "/audio/voices/en/lastcard_caught.mp3"
+  },
+  "lastcard_closed": {
+    "zh": "/audio/voices/zh/lastcard_closed.mp3",
+    "en": "/audio/voices/en/lastcard_closed.mp3"
+  },
+  "lastcard_winner": {
+    "zh": "/audio/voices/zh/lastcard_winner.mp3",
+    "en": "/audio/voices/en/lastcard_winner.mp3"
+  },
+  "silence_start": {
+    "zh": "/audio/voices/zh/silence_start.mp3",
+    "en": "/audio/voices/en/silence_start.mp3"
+  },
+  "silence_last_level": {
+    "zh": "/audio/voices/zh/silence_last_level.mp3",
+    "en": "/audio/voices/en/silence_last_level.mp3"
+  },
+  "silence_won": {
+    "zh": "/audio/voices/zh/silence_won.mp3",
+    "en": "/audio/voices/en/silence_won.mp3"
+  },
+  "silence_lost": {
+    "zh": "/audio/voices/zh/silence_lost.mp3",
+    "en": "/audio/voices/en/silence_lost.mp3"
   }
 }

@@ -1,12 +1,13 @@
 import React, { useEffect, useLayoutEffect } from 'react';
 import { soundEngine } from '../audio/soundEngine.js';
+import { TapGuard } from '../ui/TapGuard.js';
 import { useSeats } from '../ui/useSeats.js';
 import { EndPhone } from './sketch/EndPhone.js';
 import { RoundPhone } from './sketch/RoundPhone.js';
 import { ShowPhone } from './sketch/ShowPhone.js';
 import { TvStage } from './sketch/TvStage.js';
 import { VotePhone } from './sketch/VotePhone.js';
-import { TapGuard, type SketchProps } from './sketch/shared.js';
+import type { SketchProps } from './sketch/shared.js';
 import { T } from './sketch/text.js';
 
 /** The opening announcement of the exhibition is still being spoken when the first page shows. */

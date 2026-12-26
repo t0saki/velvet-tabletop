@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Globe, Monitor, Play, Users } from 'lucide-react';
-import { AVATARS, GAME_CATALOG, fitFor, playerRange, type GameCatalogEntry } from '../../shared/catalog.js';
+import { AVATARS, GAME_CATALOG, GAME_KINDS, fitFor, playerRange, type GameCatalogEntry } from '../../shared/catalog.js';
 import type { RoomPeek } from '../../shared/protocol.js';
 import { useI18n } from '../i18n/useI18n.js';
 import { loadProfile, saveProfile, type Profile } from '../lib/session.js';
@@ -34,7 +34,7 @@ const LanguageButton: React.FC = () => {
     <button
       type="button"
       onClick={() => chooseLang(lang === 'zh' ? 'en' : 'zh')}
-      className="btn-ghost inline-flex min-h-10 items-center gap-1.5 rounded-full px-4 text-xs"
+      className="btn-ghost inline-flex min-h-11 items-center gap-1.5 rounded-full px-4 text-xs"
     >
       <Globe className="h-3.5 w-3.5" />
       {lang === 'zh' ? 'English' : '中文'}
@@ -224,7 +224,7 @@ const GameShelf: React.FC = () => {
               type="button"
               aria-pressed={count === n}
               onClick={() => setCount(n)}
-              className={`min-h-9 shrink-0 rounded-full border px-3.5 text-xs font-bold ${
+              className={`min-h-11 shrink-0 rounded-full border px-3.5 text-xs font-bold ${
                 count === n
                   ? 'border-gold bg-gold text-ink'
                   : 'border-white/15 bg-white/5 text-slate-300'
@@ -235,36 +235,47 @@ const GameShelf: React.FC = () => {
           ))}
         </div>
       </div>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5">
-        {games.map((game) => (
-          <button
-            key={game.id}
-            type="button"
-            onClick={() => setRules(game)}
-            className="group flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-cover-ink text-left transition hover:border-gold/60"
-          >
-            <img
-              src={game.coverImage}
-              alt=""
-              loading="lazy"
-              className="aspect-[4/3] w-full object-contain transition-transform duration-500 group-hover:scale-105"
-            />
-            <div className="flex w-full flex-1 flex-col px-3 pt-1 pb-3">
-              <div className="text-2xs font-bold text-gold-soft">
-                {pick(game.classicTag)}
-              </div>
-              <div className="title-display mt-0.5 text-base leading-snug text-ivory">
-                {pick(game.title)}
-              </div>
-              <div className="mt-auto flex items-center gap-1 pt-1.5 text-2xs text-slate-300">
-                <Users className="h-3 w-3 text-gold" />
-                {playerRange(game)} · {game.durationMins[0]}–{game.durationMins[1]} {t('minutes')}
-              </div>
+      {GAME_KINDS.map((kind) => {
+        const shelf = games.filter((g) => g.kind === kind.id);
+        if (shelf.length === 0) return null;
+        return (
+          <section key={kind.id} className="mb-6">
+            <h3 className="mb-2.5 text-sm font-bold text-slate-300">{pick(kind.label)}</h3>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-6">
+              {shelf.map((game) => (
+                <GameCard key={game.id} game={game} onOpen={() => setRules(game)} />
+              ))}
             </div>
-          </button>
-        ))}
-      </div>
+          </section>
+        );
+      })}
       {rules && <QuickRulesModal game={rules} open onClose={() => setRules(null)} />}
     </section>
+  );
+};
+
+const GameCard: React.FC<{ game: GameCatalogEntry; onOpen: () => void }> = ({ game, onOpen }) => {
+  const { t, pick } = useI18n();
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="group flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-cover-ink text-left transition hover:border-gold/60"
+    >
+      <img
+        src={game.coverImage}
+        alt=""
+        loading="lazy"
+        className="aspect-[4/3] w-full object-contain transition-transform duration-500 group-hover:scale-105"
+      />
+      <div className="flex w-full flex-1 flex-col px-3 pt-1 pb-3">
+        <div className="text-2xs font-bold text-gold-soft">{pick(game.classicTag)}</div>
+        <div className="title-display mt-0.5 text-base leading-snug text-balance text-ivory">{pick(game.title)}</div>
+        <div className="mt-auto flex items-center gap-1 pt-1.5 text-2xs text-slate-300">
+          <Users className="h-3 w-3 text-gold" />
+          {playerRange(game)} · {game.durationMins[0]}–{game.durationMins[1]} {t('minutes')}
+        </div>
+      </div>
+    </button>
   );
 };

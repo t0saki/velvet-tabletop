@@ -99,7 +99,7 @@ export const PrivacyPeekCard: React.FC<{
         <button
           type="button"
           onClick={() => setKeptOpen(!keptOpen)}
-          className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs text-slate-400 hover:bg-white/10"
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2.5 text-xs text-slate-400 hover:bg-white/10"
         >
           {keptOpen ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
           {keptOpen ? t('coverAgain') : t('keepOpen')}

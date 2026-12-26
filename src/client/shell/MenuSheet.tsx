@@ -56,7 +56,7 @@ export const MenuSheet: React.FC<{
         type="button"
         aria-label={t('menu')}
         onClick={() => setOpen(true)}
-        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/5 text-slate-100"
+        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/5 text-slate-100"
       >
         <Menu className="h-4 w-4" />
       </button>
@@ -124,7 +124,7 @@ export const MenuSheet: React.FC<{
                     // The host's choice also sets the announcer and the TV.
                     if (canControl) onRoomLanguage(l);
                   }}
-                  className={`min-h-10 rounded-full px-4 text-xs font-bold ${
+                  className={`min-h-11 rounded-full px-4 text-xs font-bold ${
                     lang === l ? 'bg-gold text-ink' : 'bg-white/8 text-slate-200'
                   }`}
                 >

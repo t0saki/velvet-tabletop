@@ -17,6 +17,18 @@ const LOADERS: Record<GameId, () => Promise<AnyGameView>> = {
   codewords: () => import('../games/CodewordsView.js').then((m) => m.CodewordsView),
   oneword: () => import('../games/OnewordView.js').then((m) => m.OnewordView),
   guandan: () => import('../games/GuandanView.js').then((m) => m.GuandanView),
+  intrigue: () => import('../games/IntrigueView.js').then((m) => m.IntrigueView),
+  onenight: () => import('../games/OnenightView.js').then((m) => m.OnenightView),
+  dreams: () => import('../games/DreamsView.js').then((m) => m.DreamsView),
+  dial: () => import('../games/DialView.js').then((m) => m.DialView),
+  lifts: () => import('../games/LiftsView.js').then((m) => m.LiftsView),
+  vault: () => import('../games/VaultView.js').then((m) => m.VaultView),
+  derby: () => import('../games/DerbyView.js').then((m) => m.DerbyView),
+  kaiju: () => import('../games/KaijuView.js').then((m) => m.KaijuView),
+  isles: () => import('../games/IslesView.js').then((m) => m.IslesView),
+  jewels: () => import('../games/JewelsView.js').then((m) => m.JewelsView),
+  lastcard: () => import('../games/LastcardView.js').then((m) => m.LastcardView),
+  silence: () => import('../games/SilenceView.js').then((m) => m.SilenceView),
 };
 
 const VIEWS = Object.fromEntries(

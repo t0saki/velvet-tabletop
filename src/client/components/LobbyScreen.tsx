@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowLeft, ArrowRight, BookOpen, Bot, Minus, Pencil, Play, QrCode } from 'lucide-react';
-import { GAME_CATALOG, fitFor, getGameCatalogEntry, playerRange, type GameCatalogEntry } from '../../shared/catalog.js';
+import { fitFor, getGameCatalogEntry, playerRange, type GameCatalogEntry } from '../../shared/catalog.js';
 import { GAME_OPTIONS, type OptionSpec } from '../../shared/options/index.js';
 import type { ClientEvent } from '../../shared/protocol.js';
 import type { PlayerSeat, RoomPublicState } from '../../shared/types.js';
@@ -10,6 +10,7 @@ import { InviteCard } from '../ui/InviteCard.js';
 import { ProfilePicker } from '../ui/ProfilePicker.js';
 import { Sheet } from '../ui/Sheet.js';
 import { AvatarBadge } from './AvatarBadge.js';
+import { GameSheet } from './GamePicker.js';
 import { QuickRulesModal } from './QuickRulesModal.js';
 
 type Send = (event: ClientEvent, payload?: object) => unknown;
@@ -110,12 +111,12 @@ const PhoneLobby: React.FC<{
             {game.durationMins[1]} {t('minutes')}
           </div>
           <p className="mt-1 text-sm text-slate-300">{pick(game.subtitle)}</p>
-          <div className="mt-3 flex gap-2">
+          <div className="mt-3 flex flex-wrap gap-2">
             {canControl && (
               <button
                 type="button"
                 onClick={() => setSheet('games')}
-                className="btn-gold min-h-11 flex-1 text-sm"
+                className="btn-gold min-h-11 flex-1 px-3 text-sm whitespace-nowrap"
               >
                 {t('chooseGame')}
               </button>
@@ -123,7 +124,7 @@ const PhoneLobby: React.FC<{
             <button
               type="button"
               onClick={() => setSheet('rules')}
-              className="btn-ghost inline-flex min-h-11 flex-1 items-center justify-center gap-2 text-sm"
+              className="btn-ghost inline-flex min-h-11 flex-1 items-center justify-center gap-2 px-3 text-sm whitespace-nowrap"
             >
               <BookOpen className="h-4 w-4" />
               {t('quickRules')}
@@ -138,7 +139,7 @@ const PhoneLobby: React.FC<{
           <button
             type="button"
             onClick={() => setSheet('invite')}
-            className="btn-ghost inline-flex min-h-10 items-center gap-1.5 px-4 text-xs"
+            className="btn-ghost inline-flex min-h-11 items-center gap-1.5 px-4 text-xs"
           >
             <QrCode className="h-4 w-4 text-gold" />
             {t('invite')}
@@ -150,7 +151,7 @@ const PhoneLobby: React.FC<{
             <button
               type="button"
               onClick={() => setSheet('profile')}
-              className="btn-ghost inline-flex min-h-10 items-center gap-1.5 px-4 text-xs"
+              className="btn-ghost inline-flex min-h-11 items-center gap-1.5 px-4 text-xs"
             >
               <Pencil className="h-3.5 w-3.5" />
               {t('editProfile')}
@@ -194,7 +195,7 @@ const BotButtons: React.FC<{ room: RoomPublicState; onSend: Send }> = ({ room, o
         type="button"
         disabled={room.seats.length >= 10}
         onClick={() => onSend('room:addBot')}
-        className="btn-ghost inline-flex min-h-10 shrink-0 items-center gap-1.5 px-4 text-xs"
+        className="btn-ghost inline-flex min-h-11 shrink-0 items-center gap-1.5 px-4 text-xs"
       >
         <Bot className="h-4 w-4 text-indigo-300" />
         {t('addBot')}
@@ -203,33 +204,13 @@ const BotButtons: React.FC<{ room: RoomPublicState; onSend: Send }> = ({ room, o
         <button
           type="button"
           onClick={() => onSend('room:removeBot')}
-          className="btn-ghost inline-flex min-h-10 shrink-0 items-center gap-1.5 px-4 text-xs"
+          className="btn-ghost inline-flex min-h-11 shrink-0 items-center gap-1.5 px-4 text-xs"
         >
           <Minus className="h-4 w-4" />
           {t('removeBot')}
         </button>
       )}
     </>
-  );
-};
-
-const GameSheet: React.FC<{
-  room: RoomPublicState;
-  open: boolean;
-  onClose: () => void;
-  onSend: Send;
-}> = ({ room, open, onClose, onSend }) => {
-  const { t } = useI18n();
-  return (
-    <Sheet open={open} onClose={onClose} title={t('chooseGame')}>
-      <GamePicker
-        room={room}
-        onPick={(id) => {
-          onSend('room:selectGame', { gameId: id });
-          onClose();
-        }}
-      />
-    </Sheet>
   );
 };
 
@@ -332,61 +313,6 @@ const StartButton: React.FC<{ room: RoomPublicState; game: GameCatalogEntry; onS
   );
 };
 
-const GamePicker: React.FC<{ room: RoomPublicState; onPick: (id: string) => void }> = ({
-  room,
-  onPick,
-}) => {
-  const { t, pick } = useI18n();
-  const n = room.seats.length;
-  const rank = { best: 0, ok: 1, no: 2 } as const;
-  const games = [...GAME_CATALOG].sort((a, b) => rank[fitFor(a, n)] - rank[fitFor(b, n)]);
-  const fits = games.filter((g) => fitFor(g, n) !== 'no');
-  const others = games.filter((g) => fitFor(g, n) === 'no');
-
-  const list = (items: GameCatalogEntry[], dim: boolean) => (
-    <div className="space-y-2">
-      {items.map((g) => (
-        <button
-          key={g.id}
-          type="button"
-          onClick={() => onPick(g.id)}
-          className={`flex w-full items-center gap-3 rounded-2xl border p-2 text-left ${
-            g.id === room.selectedGameId ? 'border-gold bg-gold/15' : 'border-white/10 bg-white/5'
-          } ${dim ? 'opacity-55' : ''}`}
-        >
-          <img src={g.coverImage} alt="" className="h-16 w-[5.4rem] shrink-0 rounded-xl object-cover" />
-          <span className="min-w-0 flex-1">
-            <span className="title-display block truncate text-base text-ivory">{pick(g.title)}</span>
-            <span className="block truncate text-xs text-slate-300">
-              {pick(g.classicTag)} · {playerRange(g)} {t('players')}
-            </span>
-            {fitFor(g, n) === 'best' && (
-              <span className="text-2xs font-bold text-emerald-300">{t('perfectAt', { n })}</span>
-            )}
-          </span>
-        </button>
-      ))}
-    </div>
-  );
-
-  return (
-    <div className="space-y-4 pb-2">
-      {fits.length > 0 && (
-        <div>
-          <h3 className="mb-2 text-xs font-bold text-slate-400">{t('fitsNow', { n })}</h3>
-          {list(fits, false)}
-        </div>
-      )}
-      {others.length > 0 && (
-        <div>
-          <h3 className="mb-2 text-xs font-bold text-slate-400">{t('otherGames')}</h3>
-          {list(others, true)}
-        </div>
-      )}
-    </div>
-  );
-};
-
 const OptionsPanel: React.FC<{ room: RoomPublicState; onSend: Send }> = ({ room, onSend }) => {
   const { t } = useI18n();
   const specs = GAME_OPTIONS[room.selectedGameId];
@@ -447,7 +373,7 @@ const OptionRow: React.FC<{
               type="button"
               aria-pressed={chosen.includes(c.value)}
               onClick={() => toggle(c.value)}
-              className={`min-h-10 rounded-full px-3.5 text-sm font-bold ${
+              className={`min-h-11 rounded-full px-3.5 text-sm font-bold ${
                 chosen.includes(c.value) ? 'bg-gold text-ink' : 'bg-white/8 text-slate-200'
               }`}
             >
@@ -464,7 +390,7 @@ const OptionRow: React.FC<{
       <select
         value={String(value)}
         onChange={(e) => onChange(spec.choices.find((c) => String(c.value) === e.target.value)?.value)}
-        className="max-w-[55%] rounded-xl border border-white/15 bg-ink px-3 py-2 text-base text-gold-soft"
+        className="max-w-[68%] shrink-0 rounded-xl border border-white/15 bg-ink px-3 py-2 text-base text-gold-soft"
       >
         {spec.choices.map((c) => (
           <option key={c.value} value={String(c.value)}>

@@ -10,6 +10,18 @@ import { guandanGame } from './guandan.js';
 import { onewordGame } from './oneword.js';
 import { codewordsGame } from './codewords.js';
 import { liarsdiceGame } from './liarsdice.js';
+import { intrigueGame } from './intrigue.js';
+import { onenightGame } from './onenight.js';
+import { dreamsGame } from './dreams.js';
+import { dialGame } from './dial.js';
+import { liftsGame } from './lifts.js';
+import { vaultGame } from './vault.js';
+import { derbyGame } from './derby.js';
+import { kaijuGame } from './kaiju.js';
+import { islesGame } from './isles.js';
+import { jewelsGame } from './jewels.js';
+import { lastcardGame } from './lastcard.js';
+import { silenceGame } from './silence.js';
 
 export const GAME_REGISTRY: Record<GameId, GameDefinition<any, any, any, any, any>> = {
   avalon: avalonGame,
@@ -22,6 +34,18 @@ export const GAME_REGISTRY: Record<GameId, GameDefinition<any, any, any, any, an
   oneword: onewordGame,
   codewords: codewordsGame,
   liarsdice: liarsdiceGame,
+  intrigue: intrigueGame,
+  onenight: onenightGame,
+  dreams: dreamsGame,
+  dial: dialGame,
+  lifts: liftsGame,
+  vault: vaultGame,
+  derby: derbyGame,
+  kaiju: kaijuGame,
+  isles: islesGame,
+  jewels: jewelsGame,
+  lastcard: lastcardGame,
+  silence: silenceGame,
 };
 
 export function getGameDefinition(gameId: GameId) {

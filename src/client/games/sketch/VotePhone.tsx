@@ -6,7 +6,8 @@ import { useI18n } from '../../i18n/useI18n.js';
 import { PhonePlay } from '../../ui/PlayLayout.js';
 import { Face } from '../../ui/Face.js';
 import { useSeats } from '../../ui/useSeats.js';
-import { Progress, TapGuard, Work, useAtDeadline, type SketchProps } from './shared.js';
+import { TapGuard } from '../../ui/TapGuard.js';
+import { Progress, Work, useAtDeadline, type SketchProps } from './shared.js';
 import { T } from './text.js';
 
 const NOTHING: SketchBallot = { albumOwnerId: null, drawing: null };

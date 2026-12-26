@@ -47,6 +47,8 @@ export interface Viewer {
   playerId: string | null;
   /** May use the host controls: the host, or a TV while no human host is online. */
   canControl: boolean;
+  /** Set for a guest who waits although the next match of this game has no seat left for them. */
+  noSeatNext?: boolean;
 }
 
 /** One atomic snapshot: public and private state always belong to the same moment. */

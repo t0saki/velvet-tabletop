@@ -230,6 +230,17 @@ describe('guests who wait', () => {
     expect(waiting.map((s) => s.name)).toEqual(['d-late-token']);
   });
 
+  it('are told when the next match has no seat for them', async () => {
+    const host = await fullGuandan();
+    const guests = [];
+    for (const name of ['a', 'b', 'c', 'd']) guests.push(await party.join(host.code, `${name}-late-token`));
+    await guests[2].device.until((s) => s.you.role === 'spectator' && s.you.noSeatNext === false);
+    await guests[3].device.until((s) => s.you.noSeatNext === true);
+    // Somebody makes room.
+    guests[0].device.socket.disconnect();
+    await guests[3].device.until((s) => s.you.noSeatNext === false);
+  });
+
   it('keep their name and get a seat when their phone was locked between matches', async () => {
     const { host, code } = await table();
     await host.device.send('room:startGame');
@@ -466,6 +477,10 @@ describe('a snapshot from another version', () => {
     vi.restoreAllMocks();
   });
 
+  it('knows nothing about games played before it kept count', async () => {
+    expect((await restoreWith((r) => delete r.played)).played).toEqual({});
+  });
+
   it('fills in options that are new', async () => {
     const room = await restoreWith((r) => (r.gameOptions = { gone: 1 }));
     expect(room.gameOptions).toEqual(GAME_REGISTRY.avalon.defaultOptions);
@@ -506,6 +521,21 @@ it('tells a new match what the room has already played, and in which language', 
   await host.device.send('room:startGame');
   expect(create.mock.lastCall?.[2]).toEqual({ language: 'en', usedContent: ['word-1'] });
   create.mockRestore();
+});
+
+it('remembers what the table has played tonight, until the scores are reset', async () => {
+  const { host, code } = await table();
+  await host.device.send('room:startGame');
+  await host.device.send('room:returnToLobby');
+  await host.device.send('room:selectGame', { gameId: 'texas' });
+  for (let i = 0; i < 2; i++) {
+    await host.device.send('room:startGame');
+    await host.device.send('room:returnToLobby');
+  }
+  expect(party.room(code).played).toEqual({ avalon: 1, texas: 2 });
+  await host.device.until((s) => s.room.status === 'lobby' && s.room.played.texas === 2);
+  await host.device.send('room:resetScores');
+  expect(party.room(code).played).toEqual({});
 });
 
 it('starts one match for a double tap, and a new one when the host restarts later', async () => {

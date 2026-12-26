@@ -10,7 +10,19 @@ export type GameId =
   | 'liarsdice'
   | 'codewords'
   | 'oneword'
-  | 'guandan';
+  | 'guandan'
+  | 'intrigue'
+  | 'onenight'
+  | 'dreams'
+  | 'dial'
+  | 'lifts'
+  | 'vault'
+  | 'derby'
+  | 'kaiju'
+  | 'isles'
+  | 'jewels'
+  | 'lastcard'
+  | 'silence';
 
 export type Language = 'zh' | 'en';
 
@@ -72,6 +84,8 @@ export interface RoomPublicState {
   /** Increases with every match, so clients can reset per-match UI state. */
   matchId: number;
   language: Language;
+  /** How many matches of each game this table has started tonight. */
+  played: Partial<Record<GameId, number>>;
   seats: PlayerSeat[];
   waiting: WaitingGuest[];
   hasTvConnected: boolean;

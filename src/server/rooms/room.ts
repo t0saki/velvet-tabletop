@@ -47,6 +47,8 @@ export interface Room {
   /** The host who lost the crown by dropping off; gets it back on return. */
   displacedHostId?: string;
   botReadyAt: Record<string, number>;
+  /** Matches started this evening, per game. */
+  played: Partial<Record<GameId, number>>;
   /** Words and cards already played this evening, per game. */
   usedContent: Partial<Record<GameId, string[]>>;
   /** Consecutive engine exceptions in the tick loop. */
@@ -86,6 +88,7 @@ export function toPublicState(room: Room, now: number): RoomPublicState {
     status: room.status,
     matchId: room.matchId,
     language: room.language,
+    played: room.played,
     seats: room.seats.map(toPublicSeat),
     waiting: room.waiting.map(toWaitingGuest),
     hasTvConnected: room.tvSocketIds.size > 0,
@@ -178,6 +181,9 @@ export function reindex(seats: Seat[]): void {
     s.seatIndex = i;
   });
 }
+
+/** How many can play the selected game at this table. */
+export const matchCapacity = (room: Room): number => Math.min(MAX_SEATS, gameOf(room).maxPlayers);
 
 /**
  * Who sits down next: people who left are gone, and guests who arrived mid-match take a free

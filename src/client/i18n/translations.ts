@@ -57,6 +57,10 @@ const zh = {
   chooseGame: '选游戏',
   fitsNow: '适合现在的 {n} 人',
   otherGames: '人数不合适',
+  allGames: '全部',
+  shortGames: '{n} 分钟内',
+  suggestGame: '帮我们挑一个',
+  playedTonight: '今晚玩过 {n} 局',
   gameOptions: '本局设置',
   editProfile: '改昵称和头像',
   emptyLobbyTv: '用手机扫码入座，第一位就是房主',
@@ -107,6 +111,7 @@ const zh = {
   takeoverMine: 'AI 正在替你玩',
   takeBack: '我来',
   spectating: '你在旁观，下一局自动入座',
+  tableFull: '你在旁观。这个游戏最多 {max} 人，坐满了，换个能坐更多人的就能一起玩',
 
   // Match end
   playAgain: '再来一局',
@@ -179,6 +184,10 @@ const en: Record<TranslationKey, string> = {
   chooseGame: 'Choose a game',
   fitsNow: 'Good for {n} right now',
   otherGames: 'Wrong table size',
+  allGames: 'All',
+  shortGames: 'Under {n} min',
+  suggestGame: 'Pick one for us',
+  playedTonight: 'played tonight: {n}',
   gameOptions: 'Settings',
   editProfile: 'Edit name and avatar',
   emptyLobbyTv: 'Scan with your phone. The first one in is the host.',
@@ -226,6 +235,7 @@ const en: Record<TranslationKey, string> = {
   takeoverMine: 'An AI is playing for you',
   takeBack: 'I’ll play',
   spectating: 'You are watching. You join the next match automatically.',
+  tableFull: 'You are watching. This game is full with {max}; a bigger one has a seat for you.',
 
   playAgain: 'Play again',
   switchGame: 'Change game',

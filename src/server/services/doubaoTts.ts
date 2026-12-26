@@ -5,6 +5,8 @@ export interface VoicePresetConfig {
   speaker: string;
   instruction: string;
   speechRate: number;
+  /** -50 to 100. Some speakers are recorded more quietly than others. */
+  loudnessRate?: number;
   pitch?: number;
 }
 
@@ -44,6 +46,7 @@ export const DOUBAO_VOICE_PRESETS: Record<VoiceRolePreset, VoicePresetConfig> = 
     speaker: 'en_male_tim_uranus_bigtts',
     instruction: 'Speak like a crisp, calm Vegas poker dealer',
     speechRate: 0,
+    loudnessRate: 70,
   },
   en_host_female: {
     speaker: 'en_female_dacey_uranus_bigtts',
@@ -109,7 +112,7 @@ async function synthesizeOnce(params: {
           sample_rate: 24000,
           bit_rate: 64000,
           speech_rate: preset.speechRate,
-          loudness_rate: 8,
+          loudness_rate: preset.loudnessRate ?? 8,
           enable_subtitle: false,
         },
         additions,

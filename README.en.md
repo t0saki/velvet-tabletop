@@ -12,16 +12,28 @@ All pictures, voices, music and fonts are in the repository, so it runs on a LAN
 | :--- | :--- | :--- | :--- |
 | Crown & Chalice | Avalon | 5–10 | 20–35 min |
 | Moonlit Coven | Werewolf, no moderator needed | 4–10 | 10–40 min |
-| Royal Hold'em: Velvet Stakes | No-limit Texas hold'em | 2–10 | 15–45 min |
-| Metropolis Tycoon | Property trading with live auctions | 2–10 | 20–35 min |
-| Sketch Relay | Telephone with drawings | 4–10 | 10–25 min |
 | Masquerade Undercover | Undercover | 3–10 | 8–25 min |
 | Velvet Liar’s Dice | Liar’s dice | 2–10 | 5–15 min |
+| Palace Intrigue | Two hidden cards and a lot of bluffing | 3–6 | 5–15 min |
+| Just One Night | One-night werewolf; your card may be swapped while you sleep | 3–10 | 5–10 min |
+| Sketch Relay | Telephone with drawings | 4–10 | 10–25 min |
 | Cipher Courts | Two teams, one-word clues | 4–10 | 10–20 min |
 | One Word Apart | Cooperative guessing; identical clues cancel out | 3–10 | 15–25 min |
+| Gallery of Dreams | Riddles for dreamlike pictures | 3–8 | 15–30 min |
+| Somewhere Between | One hint, and everybody turns a needle on the scale | 3–10 | 10–20 min |
+| Royal Hold'em: Velvet Stakes | No-limit Texas hold'em | 2–10 | 15–45 min |
 | Guandan | Guandan, two partnerships | 4 | 15–90 min |
+| One Too Many | Everybody plays at once; whoever squeezes into a full lift pays | 2–10 | 8–15 min |
+| Last Card | Match colour or number, and call your last card | 2–10 | 8–20 min |
+| In Silence | Cooperative: play the numbers in order without a word | 2–8 | 6–15 min |
+| One More Door | Push your luck: one more door, or home with the gems | 3–10 | 5–10 min |
+| The Slow Derby | Betting on tortoises that carry each other | 3–8 | 15–25 min |
+| Kaiju Night | Dice brawl for the city | 3–6 | 15–35 min |
+| Metropolis Tycoon | Property trading with live auctions | 2–10 | 20–35 min |
+| Far Shores | Settle an island, gather, trade and build | 3–6 | 45–75 min |
+| The Gem Cutters | Engine building with gems and workshops | 2–6 | 15–45 min |
 
-The lobby suggests games that fit the number of people present. Empty seats can be filled with AI players in every game.
+The lobby lists the games that fit the number of people first. You can filter by kind and length, or let it pick one for you. Empty seats can be filled with AI players in every game.
 
 ## Running it
 
@@ -99,9 +111,10 @@ scripts/             generate voices, art and the title font
 
 1. Add the id in `src/shared/types.ts` and the public and private state types in `src/shared/types/`.
 2. Implement `GameDefinition` in `src/server/games/` and add it to `registry.ts`. States must be plain JSON. `projectPublic` goes to every screen in the room and must not contain or give away a secret.
-3. Describe the room options in `src/shared/options/`, and the game and its rules in `src/shared/catalog.ts`.
+3. Describe the room options in `src/shared/options/`, the game and its rules in `src/shared/catalog/`, and the announcer’s lines in `src/shared/voice/`. Add them to `options/index.ts`, `catalog.ts` and `voiceClips.ts`.
 4. Write the view in `src/client/games/` and add it to `src/client/shell/GameStage.tsx`.
-5. Let AI players finish whole matches with `tests/helpers/simulate.ts` and check the rules at every step.
+5. Put the cover `cover-<id>.webp` and the backdrop `stage-<id>.webp` into `public/images/`, and generate the voices with `pnpm gen:audio`.
+6. Let AI players finish whole matches with `tests/helpers/simulate.ts` and check the rules at every step.
 
 The title font contains only characters that appear in the interface. After changing a title, run `scripts/build-display-font.py`; its header explains how.
 
